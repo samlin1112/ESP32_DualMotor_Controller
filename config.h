@@ -28,7 +28,9 @@ constexpr int MOTOR_PWM_MAX = 255;
 constexpr int ELEVATOR_IN1 = 25;
 constexpr int ELEVATOR_IN2 = 26;
 constexpr int ELEVATOR_SPEED = 255;           // PWM 0~255，待驗證
-constexpr unsigned long ELEVATOR_RUN_TIME_MS = 2000; // Web 上升/下降自動停止時間，待驗證
+constexpr unsigned long ELEVATOR_RUN_TIME_MS = 2000; // Web 由地板升到塔頂的總運轉時間，待驗證
+// Web 三層高度（地板=0ms；塔頂=RUN_TIME；梯子=LADDER_TIME，非正中間）
+constexpr unsigned long ELEVATOR_LADDER_TIME_MS = 1000; // 梯子至地板運轉時間，待實測（非 ELEVATOR_RUN_TIME_MS/2）
 
 // ==================== 伺服馬達 A ====================
 // 注意：以下 GPIO 與角度/時間皆為預設值，尚未硬體驗證，請依實際接線修改。

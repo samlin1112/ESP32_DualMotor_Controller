@@ -5,7 +5,21 @@
 
 void initElevator();
 
-// Web 觸發：正轉 / 反轉固定時間後自動停止
+// Web 觸發：移動到三個指定高度（塔頂 / 梯子 / 地板）
+void elevatorTopWeb();
+void elevatorLadderWeb();
+void elevatorFloorWeb();
+
+// 相容舊介面與其他命名（行為：依目前虛擬位置移動到對應高度）
+void elevatorToTopWeb();
+void elevatorToLadderWeb();
+void elevatorToFloorWeb();
+void elevatorTowerTopWeb();
+void elevatorTowerWeb();
+void elevatorMiddleWeb();
+void elevatorBottomWeb();
+
+// 舊版 Web 上升 / 下降（各移動一層）
 void elevatorUpWeb();
 void elevatorDownWeb();
 

@@ -109,9 +109,10 @@ value="%SPEED%" required>
 <h2>電梯控制</h2>
 
 <p>
-<a href="/elev-up"><button>上升</button></a>
+<a href="/elev-top"><button>塔頂</button></a>
+<a href="/elev-ladder"><button>梯子</button></a>
+<a href="/elev-floor"><button>地板</button></a>
 <a href="/elev-stop"><button class="stop">停止</button></a>
-<a href="/elev-down"><button>下降</button></a>
 </p>
 
 <h2>伺服馬達 A</h2>
@@ -235,6 +236,22 @@ void setupWebServer() {
     sendHTML();
   });
 
+  server.on("/elev-top", HTTP_GET, []() {
+    elevatorTopWeb();
+    sendHTML();
+  });
+
+  server.on("/elev-ladder", HTTP_GET, []() {
+    elevatorLadderWeb();
+    sendHTML();
+  });
+
+  server.on("/elev-floor", HTTP_GET, []() {
+    elevatorFloorWeb();
+    sendHTML();
+  });
+
+  // 相容舊路徑
   server.on("/elev-up", HTTP_GET, []() {
     elevatorUpWeb();
     sendHTML();

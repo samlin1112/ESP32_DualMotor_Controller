@@ -135,6 +135,12 @@ ESP32_DualMotor_Controller/
 | GET | `/left` | `webCommand(-255, 255)` |
 | GET | `/right` | `webCommand(255, -255)` |
 | GET | `/stop` | `webCommand(0, 0)` |
+| GET | `/elev-top` | 電梯移動至塔頂（虛擬位置 = `ELEVATOR_RUN_TIME_MS`） |
+| GET | `/elev-ladder` | 電梯移動至梯子（虛擬位置 = `ELEVATOR_LADDER_TIME_MS`） |
+| GET | `/elev-floor` | 電梯移動至地板（虛擬位置 = `0`） |
+| GET | `/elev-stop` | 電梯立即停止（優先權最高） |
+| GET | `/elev-up` | 相容舊路徑：從目前層向上移動一層 |
+| GET | `/elev-down` | 相容舊路徑：從目前層向下移動一層 |
 
 ### 4.4 控制資料流（Web）
 
@@ -287,6 +293,19 @@ right = right * fixedSpeed / maxValue;
 - 觸發來源：Web (`/servo-a`) 與 PS4 Cross 鈕。
 - 可能佔用 ESP32 PWM/LEDC 資源，需實機驗證與 DC 馬達 PWM 不衝突。
 
+### 7.4 電梯（Elevator）
+
+- GPIO `ELEVATOR_IN1 = 25`、`ELEVATOR_IN2 = 26`（**未驗證**）。
+- Web 控制採虛擬位置 `0..ELEVATOR_RUN_TIME_MS` ms，三層位置：
+  - 地板：`0` ms
+  - 梯子：`ELEVATOR_LADDER_TIME_MS`（預設 `1000` ms，**非** `RUN_TIME/2`，待實測）
+  - 塔頂：`ELEVATOR_RUN_TIME_MS`（預設 `2000` ms）
+- Web 目標層路由：`/elev-top`、`/elev-ladder`、`/elev-floor`、`/elev-stop`；
+  舊路由 `/elev-up`、`/elev-down` 仍保留為相容層級移動。
+- `ELEVATOR_SPEED = 255`（PWM）為 Web 移動基準速度；位置為時間估計，無編碼器/PID。
+- PS4 右搖桿仍可手動上升/下降，回死區或撞到軟限位停止。
+- Web 目標移動、停止優先於自動停車；PS4 與 Web 透過 `elevatorSource`（0=NONE, 1=WEB, 2=PS4）仲裁，避免覆蓋。
+
 ### 7.3 驅動器注意
 
 - DRV8833 的 VM/VCC/STBY/_CURRENT_LIMIT 與供電接法不由本 README 提供；請依硬體圖與晶片手冊。
@@ -317,10 +336,11 @@ right = right * fixedSpeed / maxValue;
 - [x] 編譯通過（`esp32-bluepad32:esp32:esp32`，EXIT_CODE=0）。
 - [x] ADC/PWM 8-bit (`analogWriteResolution(8)`)。
 - [x] 伺服馬達 A 基礎控制（Web `/servo-a` + PS4 Cross，旋转 hold 後非阻塞恢復）。
-
+- [x] 電梯三層 Web 目標移動（塔頂 / 梯子 / 地板）與停止；PS4 右搖桿手動上升/下降保留；虛擬位置自動停車（未硬體驗證）。
 ---
 ## 9. 目前尚未完成的功能
 
+- [ ] 電梯三層 Web 目標移動與停止、PS4 右搖桿、虛擬位置/時間校正（未硬體驗證）。
 - [ ] 伺服馬達 A 實機驗證（pin、角度、PWM 資源冲突）。
 - [ ] 馬達編碼器/RPM 量測。
 - [ ] 閉迴路 PID 定速（目前僅 PWM）。
@@ -560,7 +580,7 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
 - 新增或修改的 GPIO：
   - `ELEVATOR_IN1 = 25`、`ELEVATOR_IN2 = 26`（**未驗證，請依實際接線調整**）。
 - 新增的控制參數：
-  - `ELEVATOR_SPEED = 200`、`ELEVATOR_RUN_TIME_MS = 2000`（**未驗證**）。
+  - `ELEVATOR_SPEED = 255`、`ELEVATOR_RUN_TIME_MS = 2000`（**未驗證**）。
   - 右搖桿 API：`axisRY()`。
 - 編譯及測試結果：
   - FQBN `esp32-bluepad32:esp32:esp32` 編譯成功（未做實機測試）。
@@ -606,6 +626,25 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
   - FQBN `esp32-bluepad32:esp32:esp32` 編譯成功（未做實機測試）。
 - 尚未完成的事項：
   - servo B 腳位、角度需實機驗證。
+
+### 13.6 2026-11-08 — 電梯三層 Web 目標控制改版
+
+- 需求：Web 電梯改為三層目標控制（塔頂 / 梯子 / 地板），保留 PS4 右搖桿手動上升/下降。
+- 實作方式：
+  - 新增 `ELEVATOR_LADDER_TIME_MS = 1000`（獨立常數，待實測；**非** `RUN_TIME/2`）。
+  - 電梯改用虛擬位置 `0..ELEVATOR_RUN_TIME_MS`，Web 目標層移動到對應 ms 後自動停止。
+  - 新增 API：`elevatorTopWeb()`、`elevatorLadderWeb()`、`elevatorFloorWeb()`，並保留相容別名與舊 up/down。
+  - Web 路由新增 `/elev-top`、`/elev-ladder`、`/elev-floor`、`/elev-stop`；舊 `/elev-up`、`/elev-down` 仍可用。
+  - PS4 右搖桿仍使用 `elevatorSetUp()` / `elevatorSetDown()`，軟限位維持。
+- 修改的檔案：
+  - `config.h`、`elevator.h`、`elevator.cpp`、`web.cpp`、`README.md`
+- 新增/修改的控制參數：
+  - `ELEVATOR_LADDER_TIME_MS`（**未驗證**）
+- 編譯及測試結果：
+  - 本環境無 Arduino toolchain；已以 `g++ -std=c++17 -fsyntax-only` 檢查 `elevator.cpp` 語法通過。
+  - 尚未實機燒錄與測試。
+- 尚未完成的事項：
+  - Arduino/ESP32 toolchain 完整編譯、燒錄、實機驗證三層時間與 PS4 行為。
 
 ---
 
