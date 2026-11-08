@@ -70,18 +70,18 @@ button:active { opacity: 0.6; }
 
 <h1>ESP32 雙馬達控制</h1>
 
-<div class="info">
+<div class="info" id="mode">
 控制來源：%MODE%
 </div>
 
 <div class="speed-box">
 <h2>定速控制</h2>
-<p>目前定速：<b>%SPEED%</b></p>
-<p>定速狀態：<b>%SPEED_STATUS%</b></p>
+<p>目前定速：<b id="speed">%SPEED%</b></p>
+<p>定速狀態：<b id="speedstatus">%SPEED_STATUS%</b></p>
 
-<form action="/speed" method="GET">
+<form id="speedForm">
 <p>
-<input type="number" name="speed" min="0" max="255"
+<input id="speedInput" type="number" name="speed" min="0" max="255"
 value="%SPEED%" required>
 </p>
 <button class="speed-btn" type="submit">設定定速</button>
@@ -112,6 +112,38 @@ value="%SPEED%" required>
 <a href="/elev-down"><button>下降</button></a>
 </p>
 
+<script>
+function updateStatus(html) {
+  try {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var mode = doc.getElementById('mode');
+    if (mode) document.getElementById('mode').innerHTML = mode.innerHTML;
+    var speed = doc.getElementById('speed');
+    if (speed) document.getElementById('speed').textContent = speed.textContent;
+    var status = doc.getElementById('speedstatus');
+    if (status) document.getElementById('speedstatus').textContent = status.textContent;
+    var input = doc.getElementById('speedInput');
+    if (input) document.getElementById('speedInput').value = input.value;
+  } catch (e) {}
+}
+function sendFetch(url) {
+  fetch(url).then(function(r){ return r.text(); }).then(updateStatus).catch(function(){});
+}
+document.addEventListener('click', function(e) {
+  var a = e.target.closest('a');
+  if (a && a.getAttribute('href')) {
+    e.preventDefault();
+    sendFetch(a.getAttribute('href'));
+  }
+});
+document.addEventListener('submit', function(e) {
+  if (e.target && e.target.id === 'speedForm') {
+    e.preventDefault();
+    var input = document.getElementById('speedInput');
+    sendFetch('/speed?speed=' + encodeURIComponent(input.value));
+  }
+});
+</script>
 </body>
 </html>
 )rawliteral";
