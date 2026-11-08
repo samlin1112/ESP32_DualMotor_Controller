@@ -22,3 +22,10 @@ constexpr int TAKEOVER_THRESHOLD = 45;
 
 // PWM 範圍：0~255
 constexpr int MOTOR_PWM_MAX = 255;
+
+// ==================== 電梯（待硬體驗證） ====================
+// 以下 GPIO 為預設值，請依實際接線修改
+constexpr int ELEVATOR_IN1 = 25;
+constexpr int ELEVATOR_IN2 = 26;
+constexpr int ELEVATOR_SPEED = 255;           // PWM 0~255，待驗證
+constexpr unsigned long ELEVATOR_RUN_TIME_MS = 2000; // Web 上升/下降自動停止時間，待驗證

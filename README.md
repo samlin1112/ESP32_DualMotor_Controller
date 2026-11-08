@@ -415,23 +415,72 @@ const char* getControlModeName();
 8. 選擇 serial port，點選上傳 (Upload)。
 9. 開啟 Serial Monitor（115200 baud）取得 IP。
 
-### 12.2 CLI 驗證指令（已執行）
+你發現了一個很重要的問題。這段 README 寫法確實可能讓 Cline 誤判目前的開發環境。
+
+問題在於：README 記錄了 Arduino CLI 的編譯指令，但沒有記錄 Arduino CLI 在這台 Windows 電腦上的實際安裝路徑。
+
+所以新聊天室的 Cline 看到：
+
+powershell
 
 ```powershell
-arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 `
-  --output-dir build ESP32_DualMotor_Controller
+arduino-cli compile ...
 ```
 
-### 12.3 已驗證編譯結果（基線）
+就直接執行，結果 Windows 找不到 `arduino-cli`，接著它就開始搜尋整個 C 槽。
 
-- 狀態：成功 `EXIT_CODE=0`
+### 12.2 Arduino CLI 環境設定（Windows）
+
+本專案使用 Arduino IDE 內附的 Arduino CLI。
+
+目前已確認的 Arduino CLI 實際路徑：
+
+powershell
+
+```powershell
+C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/lib/backend/resources/arduino-cli.exe
+```
+
+**重要注意事項：**
+
+- 目前 Windows 環境尚未將 Arduino CLI 加入 PATH。
+- 不可直接假設 `arduino-cli` 指令可以在 PowerShell 執行。
+- 執行編譯時，必須使用上述完整路徑。
+- 不可為了尋找 Arduino CLI 而遞迴搜尋整個 C 槽。
+- 如果上述路徑不存在，應先向使用者回報，不要自行安裝或修改環境。
+
+### 12.3 編譯指令
+
+請在專案根目錄執行：
+
+powershell
+
+```powershell
+$cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/lib/backend/resources/arduino-cli.exe"
+
+& $cli compile --fqbn esp32-bluepad32:esp32:esp32 --output-dir build .
+```
+
+編譯限制：
+
+1. 一次只執行一個編譯程序。
+2. 最多等待 120 秒。
+3. 編譯逾時時，先檢查原程序狀態，不可重複啟動。
+4. 編譯失敗時，先回報實際錯誤訊息。
+5. 不可為了通過編譯而任意修改無關程式。
+6. 不可無限重試。
+
+### 12.4 已驗證編譯結果（原始基線）
+
+- 狀態：成功 `EXIT_CODE=0`（歷史紀錄）
 - FQBN：`esp32-bluepad32:esp32:esp32`
 - Flash（程式）：1,158,209 / 1,310,720 bytes（約 88%）
 - RAM（全域）：106,180 / 327,680 bytes（約 32%）
-- 驗證日期：以本機環境為準（文件撰寫時）
-- 未執行：實機燒錄、Wi-Fi/PS4/馬達功能測試。
 
-### 12.4 常見問題
+注意：以上是原始專案的歷史編譯基線，不代表目前修改後的程式已經成功編譯。
+
+
+### 12.5 常見問題
 
 - `Bluepad32.h` 找不到：誤選 `esp32:esp32` board package；請選 `esp32-bluepad32:esp32`。
 - PS4 無法連線：確認 handhold pairing 與 Bluepad32 行為；本 README 不推測 pairing 硬體流程。
@@ -470,6 +519,29 @@ arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 `
 - 編譯及測試結果：
 - 尚未完成的事項：
 
+### 13.3 2026-08-11 — 電梯功能（Elevator）新增
+
+- 本次完成的功能：
+  - 新增電梯上升/下降/停止 Web 路由與按鈕。
+  - Web 上升/下降：直流馬達正/反轉後固定時間自動停止（millis 非阻塞）。
+  - Web 停止：立即停止電梯馬達，優先權最高。
+  - PS4 右側搖桿控制電梯上升/下降，回死區停止。
+  - 手把斷線時停止 PS4 控制的電梯。
+  - 方向切換先停止再切換。
+  - 使用 ownership 避免 Web 與 PS4 指令互相覆蓋。
+- 修改的檔案：
+  - `.ino`、`config.h`、`controller.cpp`、`controller.h`（未修改）、`elevator.h`、`elevator.cpp`、`web.cpp`
+- 新增或修改的 GPIO：
+  - `ELEVATOR_IN1 = 25`、`ELEVATOR_IN2 = 26`（**未驗證，請依實際接線調整**）。
+- 新增的控制參數：
+  - `ELEVATOR_SPEED = 200`、`ELEVATOR_RUN_TIME_MS = 2000`（**未驗證**）。
+  - 右搖桿 API：`axisRY()`。
+- 編譯及測試結果：
+  - FQBN `esp32-bluepad32:esp32:esp32` 編譯成功（未做實機測試）。
+- 尚未完成的事項：
+  - 電梯馬達實際接線、PWM、運轉時間需實機驗證。
+  - 右搖桿方向可能需依實際軸向調整正負號。
+
 ---
 
 ## 14. 維護規則（給未來 Cline）
@@ -480,3 +552,19 @@ arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 `
 4. 只標示程式碼中真實存在的功能為已完成；不得將設計意圖標為已完成。
 5. 完成後至少做一次 `arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32`，並將結果記錄第 13 節。
 6. 本文件不推測硬體接線；未驗證 wiring 必須在 README 或組裝圖明確標記「未驗證」。
+
+
+
+### 開發工具執行規則
+
+每次執行編譯前，必須先閱讀 README 第 12 章。
+
+不得自行猜測開發工具的安裝路徑。
+
+不得使用全磁碟遞迴搜尋來尋找已知的工具。
+
+若工具路徑已記錄，直接使用記錄的路徑。
+
+若工具無法執行，請回報錯誤並停止，不可反覆嘗試不同安裝方式。
+
+任何編譯逾時都必須先確認原程序狀態，避免重複執行。

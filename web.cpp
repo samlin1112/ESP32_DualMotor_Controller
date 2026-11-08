@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <WebServer.h>
 #include "controller.h"
+#include "elevator.h"
 #include "web.h"
 
 static WebServer server(80);
@@ -103,6 +104,14 @@ value="%SPEED%" required>
 
 <p><a href="/backward"><button>後退</button></a></p>
 
+<h2>電梯控制</h2>
+
+<p>
+<a href="/elev-up"><button>上升</button></a>
+<a href="/elev-stop"><button class="stop">停止</button></a>
+<a href="/elev-down"><button>下降</button></a>
+</p>
+
 </body>
 </html>
 )rawliteral";
@@ -175,6 +184,22 @@ void setupWebServer() {
 
   server.on("/stop", HTTP_GET, []() {
     webCommand(0, 0);
+    elevatorStop();
+    sendHTML();
+  });
+
+  server.on("/elev-up", HTTP_GET, []() {
+    elevatorUpWeb();
+    sendHTML();
+  });
+
+  server.on("/elev-down", HTTP_GET, []() {
+    elevatorDownWeb();
+    sendHTML();
+  });
+
+  server.on("/elev-stop", HTTP_GET, []() {
+    elevatorStop();
     sendHTML();
   });
 

@@ -2,6 +2,7 @@
 #include "config.h"
 #include "motor.h"
 #include "controller.h"
+#include "elevator.h"
 
 // ==================== PS4 ====================
 
@@ -85,6 +86,11 @@ static void onDisconnectedController(ControllerPtr ctl) {
     }
 
     Serial.println("Motors restored/stopped.");
+  }
+
+  // PS4 斷線時停止電梯（僅停止手把控制的電梯）
+  if (getElevatorSource() == 2) {
+    elevatorStop();
   }
 }
 
@@ -196,9 +202,42 @@ static void handlePS4() {
   updateControl(BLUETOOTH, left, right);
 }
 
+// ==================== PS4 右搖桿電梯控制 ====================
+
+static void handleElevatorPS4() {
+  if (!myController || !myController->isConnected()) return;
+
+  int ry = applyDeadZone(myController->axisRY());
+
+  // 搖桿回死區：只停止手把本身控制的電梯
+  if (ry == 0) {
+    if (getElevatorSource() == 2) {
+      elevatorStop();
+    }
+    return;
+  }
+
+  // Web 自動電梯運轉中，手動右搖桿優先 takeover（先停止再切換）
+  if (getElevatorSource() == 1) {
+    elevatorStop();
+  }
+
+  int magnitude = abs(ry) * MOTOR_PWM_MAX / 512;
+  if (magnitude < 1) magnitude = 1;
+
+  // 上推（負值）= 上升，下推（正值）= 下降
+  if (ry < 0) {
+    elevatorSetUp(magnitude);
+  } else {
+    elevatorSetDown(magnitude);
+  }
+}
+
 void updateController() {
   BP32.update();
   handlePS4();
+  handleElevatorPS4();
+  updateElevator();
 }
 
 // ==================== 狀態查詢（供網頁顯示） ====================
