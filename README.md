@@ -18,7 +18,8 @@
   - 支援網頁定速（fixed speed，0~255 PWM）與方向控制。
   - 網頁控制與 PS4 控制權仲裁，避免 PS4 小幅抖動覆蓋網頁指令。
 - 目前 **沒有** 編碼器、PID、RPM 閉迴路速度控制；所謂「定速」為固定 PWM。
-- 目前 **沒有** 伺服馬達控制程式（雖然開發環境安裝了 ESP32Servo）。
+- 已新增伺服馬達 A 基礎控制（Web 觸發 + PS4 Cross 鈕觸發），採用 ESP32Servo，非阻塞旋轉後自動恢復。
+- 腳位/角度/時間為待硬體驗證的預設值，請依實際接線與 `config.h` 調整。
 
 Git：
 
@@ -40,7 +41,7 @@ Git：
 | 通訊 | Wi-Fi 2.4G STA、HTTP port 80 |
 | 序列埠 | 115200 baud |
 | 編碼器/传感器 | 無 |
-| 伺服馬達 | 無（程式未使用） |
+| 伺服馬達 A | ESP32Servo，GPIO 32 預設；尚未硬體驗證 |
 
 注意：DRV8833 的電源、STBY、VM/VCC、馬達接線、PS4 pairing 的硬體細節 **不由程式碼提供**，請以實際組裝圖為準，不要從本 README 推測。
 
@@ -56,7 +57,7 @@ Git：
 | 內建函式庫 | `Bluepad32_ESP32` 3.7.0（提供 `Bluepad32.h`） |
 | 內建函式庫 | `WiFi`, `WebServer` |
 | 使用者函式庫 | `PS4Bluepad32` 1.0.1（**目前原始碼未 `#include`，未使用**） |
-| 使用者函式庫 | `ESP32Servo` 3.2.1（**目前原始碼未 `#include`，未使用**） |
+| 使用者函式庫 | `ESP32Servo` 3.2.1（`servo.cpp` 已使用） |
 | 驗證用 FQBN | `esp32-bluepad32:esp32:esp32`（ESP32 Dev Module） |
 | 序列監控 baud | 115200 |
 
@@ -67,9 +68,11 @@ Git：
 ```text
 ESP32_DualMotor_Controller/
 ├─ ESP32_DualMotor_Controller.ino   # 主程式：setup/loop、Wi-Fi 連線與重連
-├─ config.h                          # Wi-Fi、DRV8833 腳位、搖桿閾值、PWM 上限
+├─ config.h                          # Wi-Fi、DRV8833 腳位、搖桿閾值、PWM 上限、伺服 A 參數
 ├─ motor.h / motor.cpp                # DRV8833 雙馬達 PWM 控制
-├─ controller.h / controller.cpp     # Bluepad32 PS4、控制權仲裁、網頁定速
+├─ elevator.h / elevator.cpp          # Web 電梯控制狀態機
+├─ servo.h / servo.cpp               # Servo A 旋轉/恢復狀態機
+├─ controller.h / controller.cpp     # Bluepad32 PS4、控制權仲裁、網頁定速、伺服 A 按鍵
 ├─ web.h / web.cpp                    # HTML 介面與 HTTP route
 ├─ README.md                          # 本文件
 └─ .git/                              # 版本控制
@@ -78,7 +81,7 @@ ESP32_DualMotor_Controller/
 檔案說明：
 
 - `ESP32_DualMotor_Controller.ino`
-  - `setup()`：`initMotors()` → `stopMotors()` → `initController()` → `connectWiFi()` → `setupWebServer()`。
+  - `setup()`：`initMotors()` → `stopMotors()` → `initElevator()` → `initServo()` → `initController()` → `connectWiFi()` → `setupWebServer()`。
   - `loop()`：`updateController()` → `handleWebClient()` → Wi-Fi 重連 → `delay(10)`。
 
 - `config.h`
@@ -242,7 +245,7 @@ right = right * fixedSpeed / maxValue;
 
 - PWM 解析度：`analogWriteResolution(8)`（0~255）。
 - 序列埠：GPIO 不由本專案明確指定（使用預設 USB/UART）。
-- 伺服馬達 PWM pin：無。
+- 伺服馬達 A PWM pin：`SERVO_A_PIN=32`（預設，尚未驗證）。
 - Wi-Fi/BT 無外部 GPIO。
 
 請勿在文件/尚未驗證時修改以上腳位；任何 GPIO 變動都要記錄於開發交接紀錄。
@@ -266,11 +269,13 @@ right = right * fixedSpeed / maxValue;
 - 馬達輸出範圍：`-MOTOR_PWM_MAX..MOTOR_PWM_MAX` (`-255..255`)
 - DB/死區處理：controller 協調 PWM，motor 模組只負責 PWM。
 
-### 7.2 伺服馬達
+### 7.2 伺服馬達 A
 
-- **目前程式未含任何伺服馬達控制。**
-- 雖安裝 `ESP32Servo 3.2.1`，未 `#include <ESP32Servo.h>`，未設定 servo pin。
-- 未來若加入伺服，請新增 GPIO 與 PWM 佔用說明，避免與馬達 pin/Bluetooth/Wi-Fi 衝突。
+- 已新增伺服馬達 A 基礎控制（`servo.h` / `servo.cpp`）。
+- 使用 `ESP32Servo`，預設腳位 `SERVO_A_PIN=32`（**未驗證**）。
+- 觸發後旋轉 `SERVO_A_ROTATE_ANGLE=90` 度（home `0`），維持 `SERVO_A_HOLD_TIME_MS=500` ms 後非阻塞恢復原位。
+- 觸發來源：Web (`/servo-a`) 與 PS4 Cross 鈕。
+- 可能佔用 ESP32 PWM/LEDC 資源，需實機驗證與 DC 馬達 PWM 不衝突。
 
 ### 7.3 驅動器注意
 
@@ -301,11 +306,12 @@ right = right * fixedSpeed / maxValue;
 - [x] controlMode 顯示於網頁。
 - [x] 編譯通過（`esp32-bluepad32:esp32:esp32`，EXIT_CODE=0）。
 - [x] ADC/PWM 8-bit (`analogWriteResolution(8)`)。
+- [x] 伺服馬達 A 基礎控制（Web `/servo-a` + PS4 Cross，旋转 hold 後非阻塞恢復）。
 
 ---
 ## 9. 目前尚未完成的功能
 
-- [ ] 伺服馬達控制（尚未實作）。
+- [ ] 伺服馬達 A 實機驗證（pin、角度、PWM 資源冲突）。
 - [ ] 馬達編碼器/RPM 量測。
 - [ ] 閉迴路 PID 定速（目前僅 PWM）。
 - [ ] 持久化設定（重新開機後 fixed speed 不保存）。
@@ -313,7 +319,7 @@ right = right * fixedSpeed / maxValue;
 - [ ] Web 授權/安全。
 - [ ] OTA 更新。
 - [ ] 多手把同時連線管理（目前只支援單一 `myController`）。
-- [ ] PS4 按鈕/扳機功能擴充（目前只使用 axisX/axisY）。
+- [ ] PS4 按鈕/扳機功能擴充（目前使用 axisX/axisY + Cross 鈕觸發伺服 A）。
 - [ ] 自動化單元/整合測試。
 - [ ] Blockage/fault 保護。
 - [ ] 轉向/死區/比例可由 Web 調整。
@@ -336,7 +342,11 @@ constexpr int MOTOR_RIGHT_IN2 = 21;
 constexpr int JOYSTICK_DEAD_ZONE = 35;
 constexpr int TAKEOVER_THRESHOLD = 45;
 constexpr int MOTOR_PWM_MAX = 255;
-```
+
+constexpr int SERVO_A_PIN = 32;
+constexpr int SERVO_A_HOME_ANGLE = 0;
+constexpr int SERVO_A_ROTATE_ANGLE = 90;
+constexpr unsigned long SERVO_A_HOLD_TIME_MS = 500;
 
 ### 10.2 `motor.h`
 
@@ -388,7 +398,7 @@ const char* getControlModeName();
 - Web 使用 GET route，重新整理會重送指令。
 - Web 無認證，同網段可控制。
 - 頁面非即時更新，需 reload。
-- PS4Bluepad32 / ESP32Servo 雖安裝，原始碼未使用。
+- `PS4Bluepad32` 雖安裝，原始碼未使用；`ESP32Servo` 已在 servo.cpp 使用。
 - `JOYSTICK_DEAD_ZONE=35`，`TAKEOVER_THRESHOLD=45` 為硬編譯常數，需重新編譯調整。
 - `setFixedSpeed()` 會 `recordWebBaseline()`、設定 `webLeft = webRight = fixedSpeed`，並 `updateControl(WEB, ...)`；呼叫時就把控制權切到 WEB 並使馬達前進 fixedSpeed。
 - PS4 回中邏輯在 `fixedSpeedEnabled` 時恢復 `webLeft/webRight`，因此定速方向可能沿用舊的網頁指令。
@@ -541,6 +551,28 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
 - 尚未完成的事項：
   - 電梯馬達實際接線、PWM、運轉時間需實機驗證。
   - 右搖桿方向可能需依實際軸向調整正負號。
+
+---
+
+### 13.4 2026-11-08 — 伺服馬達 A 基礎功能新增
+
+- 需求：新增 Web + 手把藍色按鍵，令伺服馬達 A 旋轉固定角度後自動恢復，不影響既有 DC 馬達/elevator 行為。
+- 實作方式：
+  - 新增 `servo.h` / `servo.cpp`，使用 `ESP32Servo`，採 non-blocking 定時恢復。
+  - Web 新增 `/servo-a` 與「旋轉 A」按鈕。
+  - PS4 使用 Cross (X) 鈕作為功能鍵（`myController->a()`，邊緣觸發），呼叫 `triggerServoA(2)`。
+  - `updateServo()` 在 `updateController()` 中執行，故無手把時亦可恢復。
+- Web 觸發呼叫 `triggerServoA(1)`。
+- 來源碼：`servoSource`（0=NONE, 1=WEB, 2=PS4）。
+- 新增或修改的 GPIO：
+  - `SERVO_A_PIN = 32`（**未驗證**）。
+- 新增控制參數：
+  - `SERVO_A_HOME_ANGLE = 0`、`SERVO_A_ROTATE_ANGLE = 90`、`SERVO_A_HOLD_TIME_MS = 500`（**未驗證**）。
+- 編譯及測試結果：
+  - FQBN `esp32-bluepad32:esp32:esp32` 編譯成功（未做實機測試）。
+- 尚未完成的事項：
+  - 伺服腳位、角度、復原時間需實機驗證。
+  - 是否改用手把 R1/Square 等按鍵待使用者決定。
 
 ---
 

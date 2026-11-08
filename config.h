@@ -29,3 +29,10 @@ constexpr int ELEVATOR_IN1 = 25;
 constexpr int ELEVATOR_IN2 = 26;
 constexpr int ELEVATOR_SPEED = 255;           // PWM 0~255，待驗證
 constexpr unsigned long ELEVATOR_RUN_TIME_MS = 2000; // Web 上升/下降自動停止時間，待驗證
+
+// ==================== 伺服馬達 A ====================
+// 注意：以下 GPIO 與角度/時間皆為預設值，尚未硬體驗證，請依實際接線修改。
+constexpr int SERVO_A_PIN = 32;                    // ESP32Servo 建議使用的 PWM 腳位
+constexpr int SERVO_A_HOME_ANGLE = 0;             // 復原位置
+constexpr int SERVO_A_ROTATE_ANGLE = 90;          // 按鍵觸發後旋轉角度
+constexpr unsigned long SERVO_A_HOLD_TIME_MS = 500; // 旋轉後維持時間，之後恢復原位

@@ -2,6 +2,7 @@
 #include <WebServer.h>
 #include "controller.h"
 #include "elevator.h"
+#include "servo.h"
 #include "web.h"
 
 static WebServer server(80);
@@ -110,6 +111,12 @@ value="%SPEED%" required>
 <a href="/elev-up"><button>上升</button></a>
 <a href="/elev-stop"><button class="stop">停止</button></a>
 <a href="/elev-down"><button>下降</button></a>
+</p>
+
+<h2>伺服馬達 A</h2>
+
+<p>
+<a href="/servo-a"><button>旋轉 A</button></a>
 </p>
 
 <script>
@@ -232,6 +239,11 @@ void setupWebServer() {
 
   server.on("/elev-stop", HTTP_GET, []() {
     elevatorStop();
+    sendHTML();
+  });
+
+  server.on("/servo-a", HTTP_GET, []() {
+    triggerServoA(1); // 1 = Web 來源
     sendHTML();
   });
 

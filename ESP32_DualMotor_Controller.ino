@@ -3,6 +3,7 @@
 #include "motor.h"
 #include "controller.h"
 #include "elevator.h"
+#include "servo.h"
 #include "web.h"
 
 unsigned long lastWifiAttempt = 0;
@@ -21,6 +22,7 @@ void setup() {
   stopMotors();
 
   initElevator();
+  initServo();
 
   initController();
   connectWiFi();

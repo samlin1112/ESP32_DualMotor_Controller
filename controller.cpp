@@ -3,7 +3,7 @@
 #include "motor.h"
 #include "controller.h"
 #include "elevator.h"
-
+#include "servo.h"
 // ==================== PS4 ====================
 
 static ControllerPtr myController = nullptr;
@@ -233,11 +233,28 @@ static void handleElevatorPS4() {
   }
 }
 
+static void handleServoPS4() {
+  if (!myController || !myController->isConnected()) return;
+
+  static bool previousServoButton = false;
+
+  // 使用 PS4 Cross (X) 鈕作為伺服馬達 A 的功能鍵（邊緣觸發）
+  bool currentServoButton = myController->a();
+
+  if (currentServoButton && !previousServoButton) {
+    triggerServoA(2); // 2 = PS4 來源
+  }
+
+  previousServoButton = currentServoButton;
+}
+
 void updateController() {
   BP32.update();
   handlePS4();
   handleElevatorPS4();
+  handleServoPS4();
   updateElevator();
+  updateServo();
 }
 
 // ==================== 狀態查詢（供網頁顯示） ====================
