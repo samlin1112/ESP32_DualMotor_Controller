@@ -1,0 +1,224 @@
+#include <Arduino.h>
+#include "config.h"
+#include "motor.h"
+#include "controller.h"
+
+// ==================== PS4 ====================
+
+static ControllerPtr myController = nullptr;
+
+// ==================== 控制權 ====================
+
+static ControlMode controlMode = NONE;
+
+// 網頁操作時記錄 PS4 當前位置
+static int webBaseX = 0;
+static int webBaseY = 0;
+
+// ==================== 網頁定速 ====================
+
+static bool fixedSpeedEnabled = false;
+static int fixedSpeed = 0;
+
+// 記錄網頁最後一次設定的馬達輸出
+static int webLeft = 0;
+static int webRight = 0;
+
+static int applyDeadZone(int value) {
+  return (abs(value) < JOYSTICK_DEAD_ZONE) ? 0 : value;
+}
+
+static void updateControl(ControlMode mode, int left, int right) {
+  controlMode = mode;
+  setMotors(left, right);
+}
+
+static void recordWebBaseline() {
+  if (myController && myController->isConnected()) {
+    webBaseX = applyDeadZone(myController->axisX());
+    webBaseY = applyDeadZone(myController->axisY());
+  } else {
+    webBaseX = 0;
+    webBaseY = 0;
+  }
+}
+
+// 將網頁方向指令轉換成固定 PWM。
+// 例如 (-255, 255) 搭配速度 120，會變成 (-120, 120)。
+static void applyWebSpeed(int left, int right) {
+  if (fixedSpeedEnabled) {
+    int maxValue = max(abs(left), abs(right));
+
+    if (maxValue > 0) {
+      left = (long)left * fixedSpeed / maxValue;
+      right = (long)right * fixedSpeed / maxValue;
+    }
+  }
+
+  webLeft = left;
+  webRight = right;
+}
+
+// ==================== PS4 連線事件 ====================
+
+static void onConnectedController(ControllerPtr ctl) {
+  myController = ctl;
+
+  webBaseX = applyDeadZone(ctl->axisX());
+  webBaseY = applyDeadZone(ctl->axisY());
+
+  Serial.println("PS4 CONNECTED!");
+}
+
+static void onDisconnectedController(ControllerPtr ctl) {
+  if (myController != ctl) return;
+
+  myController = nullptr;
+  Serial.println("PS4 DISCONNECTED!");
+
+  if (controlMode == BLUETOOTH) {
+    if (fixedSpeedEnabled) {
+      updateControl(WEB, webLeft, webRight);
+    } else {
+      stopMotors();
+      controlMode = NONE;
+    }
+
+    Serial.println("Motors restored/stopped.");
+  }
+}
+
+// ==================== 初始化 ====================
+
+void initController() {
+  BP32.setup(
+    &onConnectedController,
+    &onDisconnectedController
+  );
+
+  Serial.println("Waiting for PS4 controller...");
+}
+
+// ==================== 網頁控制介面 ====================
+
+void webCommand(int left, int right) {
+  recordWebBaseline();
+  applyWebSpeed(left, right);
+
+  updateControl(WEB, webLeft, webRight);
+
+  Serial.printf("WEB | L:%d R:%d\n", webLeft, webRight);
+}
+
+void setFixedSpeed(int speed) {
+  fixedSpeed = constrain(speed, 0, MOTOR_PWM_MAX);
+  fixedSpeedEnabled = true;
+
+  recordWebBaseline();
+
+  // 設定定速時預設為前進
+  webLeft = fixedSpeed;
+  webRight = fixedSpeed;
+
+  updateControl(WEB, webLeft, webRight);
+
+  Serial.printf("Fixed Speed: %d\n", fixedSpeed);
+}
+
+void cancelFixedSpeed() {
+  fixedSpeedEnabled = false;
+  fixedSpeed = 0;
+
+  webLeft = 0;
+  webRight = 0;
+
+  recordWebBaseline();
+  updateControl(WEB, 0, 0);
+
+  Serial.println("Fixed Speed Cancelled!");
+}
+
+// ==================== PS4 控制 ====================
+
+static void handlePS4() {
+  if (!myController || !myController->isConnected()) return;
+
+  int x = applyDeadZone(myController->axisX());
+  int y = applyDeadZone(myController->axisY());
+
+  // 網頁控制時，必須有新的明顯搖桿操作才能接管
+  if (controlMode == WEB) {
+    if (x == 0 && y == 0) return;
+
+    if (abs(x - webBaseX) < TAKEOVER_THRESHOLD &&
+        abs(y - webBaseY) < TAKEOVER_THRESHOLD) {
+      return;
+    }
+  }
+
+  // 搖桿回中央：定速啟用時恢復網頁最後指令
+  if (x == 0 && y == 0) {
+    if (controlMode == BLUETOOTH) {
+      if (fixedSpeedEnabled) {
+        updateControl(WEB, webLeft, webRight);
+      } else {
+        stopMotors();
+        controlMode = NONE;
+      }
+    }
+    return;
+  }
+
+  int throttle = -y;
+  int turn = x;
+
+  int left = throttle + turn;
+  int right = throttle - turn;
+
+  int maxValue = max(abs(left), abs(right));
+  if (maxValue == 0) return;
+
+  if (fixedSpeedEnabled) {
+    // 定速模式：搖桿只決定方向，不決定速度大小
+    left = (long)left * fixedSpeed / maxValue;
+    right = (long)right * fixedSpeed / maxValue;
+  } else {
+    // 一般模式：保留原本比例式油門
+    if (maxValue > 512) {
+      left = (long)left * 512 / maxValue;
+      right = (long)right * 512 / maxValue;
+    }
+
+    left = left * MOTOR_PWM_MAX / 512;
+    right = right * MOTOR_PWM_MAX / 512;
+  }
+
+  updateControl(BLUETOOTH, left, right);
+}
+
+void updateController() {
+  BP32.update();
+  handlePS4();
+}
+
+// ==================== 狀態查詢（供網頁顯示） ====================
+
+bool isFixedSpeedEnabled() {
+  return fixedSpeedEnabled;
+}
+
+int getFixedSpeed() {
+  return fixedSpeed;
+}
+
+ControlMode getControlMode() {
+  return controlMode;
+}
+
+const char* getControlModeName() {
+  switch (controlMode) {
+    case BLUETOOTH: return "PS4 藍牙";
+    case WEB:       return "手機網頁";
+    default:        return "無";
+  }
+}
