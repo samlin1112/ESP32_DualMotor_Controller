@@ -1,31 +1,482 @@
-# ESP32 Dual Motor Controller
+﻿# ESP32 雙馬達控制器（ESP32 Dual Motor Controller）
 
-## 檔案結構
+本文件是本專案的長期開發交接文件。目標：讓新加入的 Cline 在未讀先前對話的情況下，僅靠本文件即可理解目前程式狀態並繼續開發。
 
-- `ESP32_DualMotor_Controller.ino`：主程式，負責 setup、loop、Wi-Fi。
-- `config.h`：Wi-Fi、馬達腳位、搖桿參數。
-- `motor.h / motor.cpp`：DRV8833 雙馬達 PWM 控制。
-- `controller.h / controller.cpp`：Bluepad32、PS4、控制權仲裁、網頁定速。
-- `web.h / web.cpp`：網頁介面與 HTTP 路由。
+> 重要約束：本 README 只記錄程式中**實際已實作**的行為。未實作功能不得列為已完成；硬體接線未由程式可判定者，文件不自行推測。
 
-## 使用方式
+---
 
-1. 將整個 `ESP32_DualMotor_Controller` 資料夾放進 Arduino sketchbook。
-2. 使用 Arduino IDE 開啟 `ESP32_DualMotor_Controller.ino`。
-3. 在 `config.h` 修改 `WIFI_SSID` 和 `WIFI_PASSWORD`。
-4. 確認已安裝 ESP32 板卡支援，以及 Bluepad32 library。
-5. 選擇正確的 ESP32 開發板與序列埠後編譯、上傳。
-6. 開啟序列監控視窗（115200 baud），取得 ESP32 IP。
+## 1. 專案簡介
 
-## 定速行為
+- 專案路徑：`C:\Users\DEMO_223828\Documents\Arduino\ESP32_DualMotor_Controller`
+- 主程式：`ESP32_DualMotor_Controller.ino`
+- 程式語言：Arduino/C++（ESP32）
+- 功能摘要：
+  - ESP32 連接 Wi-Fi (STA 模式)，啟動 HTTP WebServer（port 80）供手機控制。
+  - 透過 Bluepad32/Bluetooth 連接 PS4 控制器，進行混合/差速方向控制。
+  - 控制 2 顆 DC 馬達（左/右）via DRV8833 4 路 IN 腳位 PWM。
+  - 支援網頁定速（fixed speed，0~255 PWM）與方向控制。
+  - 網頁控制與 PS4 控制權仲裁，避免 PS4 小幅抖動覆蓋網頁指令。
+- 目前 **沒有** 編碼器、PID、RPM 閉迴路速度控制；所謂「定速」為固定 PWM。
+- 目前 **沒有** 伺服馬達控制程式（雖然開發環境安裝了 ESP32Servo）。
 
-- 網頁輸入 0~255 後啟用定速，並預設前進。
-- PS4 接管時，搖桿控制方向，輸出幅度使用設定的固定 PWM。
-- PS4 放開搖桿時，恢復網頁最後一次設定的馬達輸出。
-- 網頁方向按鈕在定速模式下沿用固定 PWM。
-- 網頁「停止」會停止馬達，但不會清除定速設定。
-- 網頁「取消定速」會清除定速並停止馬達；PS4 之後可使用一般比例式油門。
+Git：
 
-## 注意
+- 分支：`main`
+- 最新提交：`98429aa feat: Control the wheels`
 
-這裡的定速是固定 PWM，不是閉迴路 RPM 定速。若要維持實際轉速，需要馬達編碼器與 PID 回授。
+---
+
+## 2. ESP32 硬體與開發環境
+
+### 2.1 已知硬體（只能確認的項目）
+
+| 項目 | 狀態 |
+|------|------|
+| 主控 | ESP32（程式以 ESP32 Arduino 核心編譯；具體模組型號以實際硬體為準） |
+| 驅動器 | DRV8833 雙 H-bridge（程式註解與設計如此命名） |
+| 馬達 | 2 顆 DC 馬達：左馬達、右馬達 |
+| 手把 | PS4 DualShock 4（Bluepad32 over Bluetooth） |
+| 通訊 | Wi-Fi 2.4G STA、HTTP port 80 |
+| 序列埠 | 115200 baud |
+| 編碼器/传感器 | 無 |
+| 伺服馬達 | 無（程式未使用） |
+
+注意：DRV8833 的電源、STBY、VM/VCC、馬達接線、PS4 pairing 的硬體細節 **不由程式碼提供**，請以實際組裝圖為準，不要從本 README 推測。
+
+### 2.2 開發主機與工具
+
+| 項目 | 版本 / 說明 |
+|------|-------------|
+| OS | Windows (`win32`) |
+| IDE | Arduino IDE 2.3.10 |
+| Arduino CLI | 1.5.1（IDE 內建） |
+| Board package（必須） | `esp32-bluepad32:esp32` 4.1.0 |
+| ESP32 core（另外安裝） | `esp32:esp32` 3.3.12（本專案 PS4 功能請用 bluepad32 package） |
+| 內建函式庫 | `Bluepad32_ESP32` 3.7.0（提供 `Bluepad32.h`） |
+| 內建函式庫 | `WiFi`, `WebServer` |
+| 使用者函式庫 | `PS4Bluepad32` 1.0.1（**目前原始碼未 `#include`，未使用**） |
+| 使用者函式庫 | `ESP32Servo` 3.2.1（**目前原始碼未 `#include`，未使用**） |
+| 驗證用 FQBN | `esp32-bluepad32:esp32:esp32`（ESP32 Dev Module） |
+| 序列監控 baud | 115200 |
+
+---
+
+## 3. 專案目錄與重要檔案
+
+```text
+ESP32_DualMotor_Controller/
+├─ ESP32_DualMotor_Controller.ino   # 主程式：setup/loop、Wi-Fi 連線與重連
+├─ config.h                          # Wi-Fi、DRV8833 腳位、搖桿閾值、PWM 上限
+├─ motor.h / motor.cpp                # DRV8833 雙馬達 PWM 控制
+├─ controller.h / controller.cpp     # Bluepad32 PS4、控制權仲裁、網頁定速
+├─ web.h / web.cpp                    # HTML 介面與 HTTP route
+├─ README.md                          # 本文件
+└─ .git/                              # 版本控制
+```
+
+檔案說明：
+
+- `ESP32_DualMotor_Controller.ino`
+  - `setup()`：`initMotors()` → `stopMotors()` → `initController()` → `connectWiFi()` → `setupWebServer()`。
+  - `loop()`：`updateController()` → `handleWebClient()` → Wi-Fi 重連 → `delay(10)`。
+
+- `config.h`
+  - Wi-Fi SSID/PASSWORD（目前檔案內含實際憑證，提交/分享前自行評估）。
+  - 馬達 IN 腳位。
+  - 搖桿參數與 PWM 上限。
+
+- `motor.h / motor.cpp`
+  - ESP32 `analogWrite` 8-bit 控制。
+  - `initMotors()` 設定 `analogWriteResolution(8)` 並初始化 4 腳為 OUTPUT。
+  - `setMotor()` 實作方向與 PWM；速度 0 時為滑行停止 (coast)。
+
+- `controller.h / controller.cpp`
+  - PS4 連線事件、控制權仲裁、網頁定速、PS4 比例/定速油門。
+
+- `web.h / web.cpp`
+  - 建立 port 80 HTTP server、route、嵌入式 HTML。
+
+- `.git/` 內容：單一提交 `98429aa`（`main`）。
+
+---
+## 4. Web 與 ESP32 通訊架構
+
+### 4.1 網路流程
+
+1. ESP32 boot 後 `WiFi.mode(WIFI_STA)`，`WiFi.begin(WIFI_SSID, WIFI_PASSWORD)`。
+2. 連線成功後由序列埠印出 `ESP32 IP: x.x.x.x`。
+3. `setupWebServer()` 啟動 `WebServer server(80)` 並註冊 routes。
+4. `loop()` 每次呼叫 `handleWebClient()` → `server.handleClient()`。
+5. Wi-Fi 斷線時 `wifiMessagePrinted=false`，每 10 秒 `WiFi.reconnect()`。
+
+### 4.2 應用層協定
+
+- 純 HTTP/1.x，Browser 與 ESP32 之間使用 **HTTP GET**。
+- 無 WebSocket、無 AJAX、無背景輪詢；按鈕點擊後整頁 reload。
+- HTML 由 `getHTML()` 每次請求重新產生，替換 token：
+  - `%MODE%`：控制來源顯示文字
+  - `%SPEED%`：目前 fixed speed
+  - `%SPEED_STATUS%`：啟用中 / 已取消
+
+### 4.3 HTTP Route 對照
+
+| Method | Path | handler 行為 |
+|--------|------|--------------|
+| GET | `/` | 回傳首頁 HTML |
+| GET | `/speed?speed=<0..255>` | 驗證數值（只接受非負整數字元），呼叫 `setFixedSpeed()`，回頁 |
+| GET | `/cancel-speed` | `cancelFixedSpeed()`，回頁 |
+| GET | `/forward` | `webCommand(255, 255)` |
+| GET | `/backward` | `webCommand(-255, -255)` |
+| GET | `/left` | `webCommand(-255, 255)` |
+| GET | `/right` | `webCommand(255, -255)` |
+| GET | `/stop` | `webCommand(0, 0)` |
+
+### 4.4 控制資料流（Web）
+
+Browser button → HTTP GET → `webCommand(left,right)` → `recordWebBaseline()` → `applyWebSpeed()` → `updateControl(WEB, webLeft, webRight)` → `setMotors()` → DRV8833 PWM。
+
+Web 定速時，方向指令會被 `applyWebSpeed()` 縮放到 `fixedSpeed` 幅度；網頁 fixed speed 及 mode 儲存在 controller 模組 static state。
+
+### 4.5 通訊注意事項
+
+- 無授權/認證機制；任何同網段裝置可存取。
+- 頁面每次 reload 才更新狀態，非即時。
+- 重複點擊連結/重新整理會重送指令。
+- 無 REST JSON API；前端為伺服器端渲染。
+
+---
+
+## 5. 手把輸入及控制方式
+
+### 5.1 連線管理
+
+- `initController()` 呼叫 `BP32.setup(&onConnectedController, &onDisconnectedController)`。
+- 全域單一手把指標 `static ControllerPtr myController`。
+- 連線時：
+  - `myController = ctl`
+  - 記錄 `webBaseX = applyDeadZone(ctl->axisX())`
+  - 記錄 `webBaseY = applyDeadZone(ctl->axisY())`
+  - Serial 印出 `PS4 CONNECTED!`
+- 斷線時：
+  - 若為目前控制的手把：`myController = nullptr`
+  - 若斷線前為 `BLUETOOTH` 控制：
+    - 若定速啟用：恢復 `WEB` 模式輸出 `webLeft/webRight`
+    - 否則停止馬達、`controlMode = NONE`
+
+### 5.2 主迴圈更新
+
+- `updateController()` 每 loop 呼叫：
+  1. `BP32.update()`（處理藍牙事件）
+  2. `handlePS4()`
+
+### 5.3 軸向處理
+
+- `x = applyDeadZone(myController->axisX())`
+- `y = applyDeadZone(myController->axisY())`
+- dead zone：`JOYSTICK_DEAD_ZONE = 35`，低於此值視為 0。
+
+### 5.4 控制權切入 / WEB接管邏輯
+
+若目前為 `WEB` 模式：
+
+- 若 `x==0 && y==0`：不操作（等待）。
+- 若搖桿移動量未超過 `TAKEOVER_THRESHOLD = 45`（與 `webBaseX/webBaseY` 比較）：不接管。
+- 否則 PS4 接管並進入 `BLUETOOTH`。
+
+### 5.5 PS4 放開搖桿
+
+若 `x==0 && y==0`：
+
+- 若之前為 `BLUETOOTH`：
+  - 定速啟用：切回 `WEB` 模式輸出 `webLeft/webRight`（保持定速方向）
+  - 否則停止馬達、`controlMode = NONE`
+
+### 5.6 混合控制運算
+
+```cpp
+int throttle = -y;   // 上推為前進
+int turn     = x;
+int left  = throttle + turn;
+int right = throttle - turn;
+```
+
+- `maxValue = max(abs(left), abs(right))`。
+- 若 `maxValue == 0`，不輸出。
+
+### 5.7 一般模式（非定速）
+
+```cpp
+if (maxValue > 512) {
+  left  = left  * 512 / maxValue;
+  right = right * 512 / maxValue;
+}
+left  = left  * MOTOR_PWM_MAX / 512;
+right = right * MOTOR_PWM_MAX / 512;
+```
+
+PWM 上限 255。
+
+### 5.8 定速模式（fixed speed 啟用）
+
+```cpp
+left  = left  * fixedSpeed / maxValue;
+right = right * fixedSpeed / maxValue;
+```
+
+搖桿只決定方向，速度幅度為 `fixedSpeed`（網頁設定 0~255）。
+
+---
+## 6. GPIO 腳位配置
+
+來源：`config.h`。
+
+| 常數 | GPIO | 用途 |
+|------|------|------|
+| `MOTOR_LEFT_IN1` | 5 | 左馬達 DRV8833 IN1 |
+| `MOTOR_LEFT_IN2` | 18 | 左馬達 DRV8833 IN2 |
+| `MOTOR_RIGHT_IN1` | 19 | 右馬達 DRV8833 IN1 |
+| `MOTOR_RIGHT_IN2` | 21 | 右馬達 DRV8833 IN2 |
+
+其他：
+
+- PWM 解析度：`analogWriteResolution(8)`（0~255）。
+- 序列埠：GPIO 不由本專案明確指定（使用預設 USB/UART）。
+- 伺服馬達 PWM pin：無。
+- Wi-Fi/BT 無外部 GPIO。
+
+請勿在文件/尚未驗證時修改以上腳位；任何 GPIO 變動都要記錄於開發交接紀錄。
+
+---
+
+## 7. 馬達、伺服馬達及驅動器配置
+
+### 7.1 DC 馬達控制
+
+- 2 顆馬達：左、右。
+- 驅動器：DRV8833（每馬達 2 路 IN）。
+- 控制函式：
+  - `initMotors()`
+  - `setMotor(pin1, pin2, speed)`：`speed` 範圍 `-255..255`
+    - `speed > 0`：`analogWrite(pin1, speed)`、`analogWrite(pin2, 0)`
+    - `speed < 0`：`analogWrite(pin1, 0)`、`analogWrite(pin2, -speed)`
+    - `speed == 0`：兩路皆 0（滑行停止，不是剎車）
+  - `setMotors(left,right)`
+  - `stopMotors()`：`setMotors(0,0)`
+- 馬達輸出範圍：`-MOTOR_PWM_MAX..MOTOR_PWM_MAX` (`-255..255`)
+- DB/死區處理：controller 協調 PWM，motor 模組只負責 PWM。
+
+### 7.2 伺服馬達
+
+- **目前程式未含任何伺服馬達控制。**
+- 雖安裝 `ESP32Servo 3.2.1`，未 `#include <ESP32Servo.h>`，未設定 servo pin。
+- 未來若加入伺服，請新增 GPIO 與 PWM 佔用說明，避免與馬達 pin/Bluetooth/Wi-Fi 衝突。
+
+### 7.3 驅動器注意
+
+- DRV8833 的 VM/VCC/STBY/_CURRENT_LIMIT 與供電接法不由本 README 提供；請依硬體圖與晶片手冊。
+- 停止 0 為 coast，不是 brake。
+- 不建議同時以 100% duty 長時間卡死/阻擋馬達。
+
+---
+
+## 8. 目前已完成的功能
+
+- [x] ESP32 Wi-Fi STA 連線，失敗每 10 秒自動重連。
+- [x] 序列埠輸出 IP 位址（115200 baud）。
+- [x] Port 80 HTTP WebServer，伺服器端渲染 HTML。
+- [x] Web 輸入 0~255 定速，啟用後預設前進全速該 PWM。
+- [x] Web 方向按鈕：前進、後退、左轉、右轉、停止。
+- [x] Web「停止」停止馬達，不取消定速設定。
+- [x] Web「取消定速」清除定速並停止馬達。
+- [x] Web 定速時，方向指令使用固定 PWM 幅度。
+- [x] PS4 Bluetooth 連線/斷線事件處理（Bluepad32）。
+- [x] PS4 左搖桿差速/混合控制。
+- [x] Dead zone 35。
+- [x] WEB 模式 PS4 接管閾值 45。
+- [x] 定速啟用時 PS4 僅改變方向、速度固定。
+- [x] 非定速時 PS4 比例油門，max normalize 至 512 → PWM 255。
+- [x] PS4 放開搖桿：有定速則恢復網頁最後輸出，否則停止並回到 NONE。
+- [x] Controller 斷線時恢復定速或停止。
+- [x] controlMode 顯示於網頁。
+- [x] 編譯通過（`esp32-bluepad32:esp32:esp32`，EXIT_CODE=0）。
+- [x] ADC/PWM 8-bit (`analogWriteResolution(8)`)。
+
+---
+## 9. 目前尚未完成的功能
+
+- [ ] 伺服馬達控制（尚未實作）。
+- [ ] 馬達編碼器/RPM 量測。
+- [ ] 閉迴路 PID 定速（目前僅 PWM）。
+- [ ] 持久化設定（重新開機後 fixed speed 不保存）。
+- [ ] Web 即時更新（WebSocket/AJAX）。
+- [ ] Web 授權/安全。
+- [ ] OTA 更新。
+- [ ] 多手把同時連線管理（目前只支援單一 `myController`）。
+- [ ] PS4 按鈕/扳機功能擴充（目前只使用 axisX/axisY）。
+- [ ] 自動化單元/整合測試。
+- [ ] Blockage/fault 保護。
+- [ ] 轉向/死區/比例可由 Web 調整。
+
+---
+
+## 10. 重要控制函式及參數
+
+### 10.1 `config.h`
+
+```cpp
+#define WIFI_SSID     "vivo X90"
+#define WIFI_PASSWORD "248163264128256"
+
+constexpr int MOTOR_LEFT_IN1 = 5;
+constexpr int MOTOR_LEFT_IN2 = 18;
+constexpr int MOTOR_RIGHT_IN1 = 19;
+constexpr int MOTOR_RIGHT_IN2 = 21;
+
+constexpr int JOYSTICK_DEAD_ZONE = 35;
+constexpr int TAKEOVER_THRESHOLD = 45;
+constexpr int MOTOR_PWM_MAX = 255;
+```
+
+### 10.2 `motor.h`
+
+```cpp
+void initMotors();
+void setMotor(int pin1, int pin2, int speed);
+void setMotors(int left, int right);
+void stopMotors();
+```
+
+### 10.3 `controller.h`
+
+```cpp
+enum ControlMode { NONE, BLUETOOTH, WEB };
+
+void initController();
+void updateController();
+
+void webCommand(int left, int right);
+void setFixedSpeed(int speed);
+void cancelFixedSpeed();
+
+bool isFixedSpeedEnabled();
+int getFixedSpeed();
+ControlMode getControlMode();
+const char* getControlModeName();
+```
+
+### 10.4 controller 模組內部狀態
+
+| 狀態 | 型別/預設 | 說明 |
+|------|-----------|------|
+| `controlMode` | `ControlMode NONE` | 目前控制來源 |
+| `fixedSpeedEnabled` | `bool false` | 定速啟用 |
+| `fixedSpeed` | `int 0` | 定速 PWM 0~255 |
+| `webLeft` / `webRight` | `int 0` | 網頁最後馬達輸出（PS4 回中/斷線恢復用） |
+| `webBaseX` / `webBaseY` | `int 0` | WEB 模式下 PS4 接管基準 |
+| `myController` | `ControllerPtr nullptr` | 單一手把指標 |
+
+### 10.5 web 內部狀態
+
+- `static WebServer server(80);`
+
+---
+## 11. 已知問題及注意事項
+
+- 「定速」為固定 PWM，不是 RPM 定速；要維持實際轉速需要編碼器與 PID。
+- 停止為 coast，不是 brake。
+- Web 使用 GET route，重新整理會重送指令。
+- Web 無認證，同網段可控制。
+- 頁面非即時更新，需 reload。
+- PS4Bluepad32 / ESP32Servo 雖安裝，原始碼未使用。
+- `JOYSTICK_DEAD_ZONE=35`，`TAKEOVER_THRESHOLD=45` 為硬編譯常數，需重新編譯調整。
+- `setFixedSpeed()` 會 `recordWebBaseline()`、設定 `webLeft = webRight = fixedSpeed`，並 `updateControl(WEB, ...)`；呼叫時就把控制權切到 WEB 並使馬達前進 fixedSpeed。
+- PS4 回中邏輯在 `fixedSpeedEnabled` 時恢復 `webLeft/webRight`，因此定速方向可能沿用舊的網頁指令。
+- 無多手把管理；若多 PS4 連線，只保留最後 `myController`。
+- Web 輸入若非完整非負整數，route 忽略並仍回頁，不做錯誤提示。
+- `connectWiFi()` 與 `WiFi.reconnect()` 皆在 `loop`，無逾時/連線失敗中止。
+- `delay(10)` 為 blocking。
+
+---
+
+## 12. 編譯及燒錄方式
+
+### 12.1 Arduino IDE 手動步驟
+
+1. 將整個資料夾放在 Arduino sketchbook。
+2. 用 Arduino IDE 2.x 開啟 `ESP32_DualMotor_Controller.ino`。
+3. Board Manager 安裝 `esp32_bluepad32` (esp32-bluepad32) 4.1.0。
+4. 選擇開發板：ESP32 Dev Module（或實際模組）。
+5. 確認函式庫：
+   - Bluepad32_ESP32 3.7.0（core 內建）
+   - 不需要 PS4Bluepad32 / ESP32Servo（目前程式未使用）
+6. 修改 `config.h` 的 `WIFI_SSID` / `WIFI_PASSWORD`。
+7. 點選驗證 (Verify)。
+8. 選擇 serial port，點選上傳 (Upload)。
+9. 開啟 Serial Monitor（115200 baud）取得 IP。
+
+### 12.2 CLI 驗證指令（已執行）
+
+```powershell
+arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 `
+  --output-dir build ESP32_DualMotor_Controller
+```
+
+### 12.3 已驗證編譯結果（基線）
+
+- 狀態：成功 `EXIT_CODE=0`
+- FQBN：`esp32-bluepad32:esp32:esp32`
+- Flash（程式）：1,158,209 / 1,310,720 bytes（約 88%）
+- RAM（全域）：106,180 / 327,680 bytes（約 32%）
+- 驗證日期：以本機環境為準（文件撰寫時）
+- 未執行：實機燒錄、Wi-Fi/PS4/馬達功能測試。
+
+### 12.4 常見問題
+
+- `Bluepad32.h` 找不到：誤選 `esp32:esp32` board package；請選 `esp32-bluepad32:esp32`。
+- PS4 無法連線：確認 handhold pairing 與 Bluepad32 行為；本 README 不推測 pairing 硬體流程。
+- Web 無法連線：確認 same subnet、IP、Wi-Fi 憑證。
+- 編譯後請移除暫存 `build/`、`compile_out.txt`、`compile_err.txt`（本 README 基線測試產生）。
+
+---
+
+## 13. 開發交接紀錄
+
+> 每次新增/修改功能後，必須在此區塊新增一筆紀錄，至少包含：本次完成的功能、修改的檔案、新增或修改的 GPIO、新增的控制參數、編譯及測試結果、尚未完成的事項。
+
+### 13.1 2026-08-11 — README 建立 / 專案基線
+
+- 本次完成的功能：
+  - 建立本 README 基線；整理硬體/環境、Web 通訊、PS4 控制、GPIO、馬達、函式/參數、狀態清單。
+- 修改的檔案：
+  - `README.md`（僅本次文件更新）
+- 新增或修改的 GPIO：
+  - 無（本次僅文件）。
+- 新增的控制參數：
+  - 無（本次僅文件）。
+- 編譯及測試結果：
+  - FQBN `esp32-bluepad32:esp32:esp32` 驗證編譯成功，`EXIT_CODE=0`。
+  - Flash 1,158,209 / 1,310,720 bytes（~88%）；RAM 106,180 / 327,680 bytes（~32%）。
+  - 未做實機燒錄、Wi-Fi/PS4/馬達測試。
+- 尚未完成的事項：
+  - 伺服、編碼器/PID、Web 即時更新/安全、OTA、多手把、自動化測試等（見第 9 節）。
+
+### 13.2 未來更新模板
+
+- 本次完成的功能：
+- 修改的檔案：
+- 新增或修改的 GPIO：
+- 新增的控制參數：
+- 編譯及測試結果：
+- 尚未完成的事項：
+
+---
+
+## 14. 維護規則（給未來 Cline）
+
+1. 新增功能前，先補本 README 的 assumptions / hardware constraints。
+2. 任何 GPIO 變更，必須同步更新第 6 節與第 13 節。
+3. 任何控制參數變更，必須同步更新第 10 節。
+4. 只標示程式碼中真實存在的功能為已完成；不得將設計意圖標為已完成。
+5. 完成後至少做一次 `arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32`，並將結果記錄第 13 節。
+6. 本文件不推測硬體接線；未驗證 wiring 必須在 README 或組裝圖明確標記「未驗證」。
