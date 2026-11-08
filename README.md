@@ -68,10 +68,11 @@ Git：
 ```text
 ESP32_DualMotor_Controller/
 ├─ ESP32_DualMotor_Controller.ino   # 主程式：setup/loop、Wi-Fi 連線與重連
-├─ config.h                          # Wi-Fi、DRV8833 腳位、搖桿閾值、PWM 上限、伺服 A 參數
+├─ config.h                          # Wi-Fi、DRV8833 腳位、搖桿閾值、PWM 上限、伺服 A/B 參數
 ├─ motor.h / motor.cpp                # DRV8833 雙馬達 PWM 控制
 ├─ elevator.h / elevator.cpp          # Web 電梯控制狀態機
 ├─ servo.h / servo.cpp               # Servo A 旋轉/恢復狀態機
+├─ door.h / door.cpp                  # 伺服馬達 B 門控制（開/關）
 ├─ controller.h / controller.cpp     # Bluepad32 PS4、控制權仲裁、網頁定速、伺服 A 按鍵
 ├─ web.h / web.cpp                    # HTML 介面與 HTTP route
 ├─ README.md                          # 本文件
@@ -81,7 +82,7 @@ ESP32_DualMotor_Controller/
 檔案說明：
 
 - `ESP32_DualMotor_Controller.ino`
-  - `setup()`：`initMotors()` → `stopMotors()` → `initElevator()` → `initServo()` → `initController()` → `connectWiFi()` → `setupWebServer()`。
+  - `setup()`：`initMotors()` → `stopMotors()` → `initElevator()` → `initServo()` → `initDoor()` → `initController()` → `connectWiFi()` → `setupWebServer()`。
   - `loop()`：`updateController()` → `handleWebClient()` → Wi-Fi 重連 → `delay(10)`。
 
 - `config.h`
@@ -246,6 +247,7 @@ right = right * fixedSpeed / maxValue;
 - PWM 解析度：`analogWriteResolution(8)`（0~255）。
 - 序列埠：GPIO 不由本專案明確指定（使用預設 USB/UART）。
 - 伺服馬達 A PWM pin：`SERVO_A_PIN=32`（預設，尚未驗證）。
+- 伺服馬達 B（門）PWM pin：`SERVO_B_PIN=33`（預設，尚未驗證）。
 - Wi-Fi/BT 無外部 GPIO。
 
 請勿在文件/尚未驗證時修改以上腳位；任何 GPIO 變動都要記錄於開發交接紀錄。
@@ -274,6 +276,14 @@ right = right * fixedSpeed / maxValue;
 - 已新增伺服馬達 A 基礎控制（`servo.h` / `servo.cpp`）。
 - 使用 `ESP32Servo`，預設腳位 `SERVO_A_PIN=32`（**未驗證**）。
 - 觸發後旋轉 `SERVO_A_ROTATE_ANGLE=90` 度（home `0`），維持 `SERVO_A_HOLD_TIME_MS=500` ms 後非阻塞恢復原位。
+
+### 7.3 門（Servo B）
+
+- 已新增門控制（`door.h` / `door.cpp`），使用 servo 馬達 B。
+- 預設腳位 `SERVO_B_PIN=33`、關門角度 `SERVO_B_HOME_ANGLE=0`、開門角度 `SERVO_B_OPEN_ANGLE=90`（**未驗證**）。
+- Web 新增 `/door-open`、`/door-close` 與「開門」「關門」按鈕。
+- PS4 使用 Square (`x`) 或 R1 開門；Circle (`b`) 或 L1 關門（邊緣觸發），呼叫 `doorOpen(2)` / `doorClose(2)`。
+- 門控制只寫入 servo 角度，不影響 DC 馬達/elevator 行為。
 - 觸發來源：Web (`/servo-a`) 與 PS4 Cross 鈕。
 - 可能佔用 ESP32 PWM/LEDC 資源，需實機驗證與 DC 馬達 PWM 不衝突。
 
@@ -347,6 +357,12 @@ constexpr int SERVO_A_PIN = 32;
 constexpr int SERVO_A_HOME_ANGLE = 0;
 constexpr int SERVO_A_ROTATE_ANGLE = 90;
 constexpr unsigned long SERVO_A_HOLD_TIME_MS = 500;
+
+constexpr int SERVO_B_PIN = 33;
+constexpr int SERVO_B_HOME_ANGLE = 0;
+constexpr int SERVO_B_OPEN_ANGLE = 90;
+
+```
 
 ### 10.2 `motor.h`
 
@@ -573,6 +589,23 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
 - 尚未完成的事項：
   - 伺服腳位、角度、復原時間需實機驗證。
   - 是否改用手把 R1/Square 等按鍵待使用者決定。
+
+### 13.5 2026-11-08 — 門（Servo B）功能新增
+
+- 需求：新增 Web + 手把按鍵，令伺服馬達 B 旋轉一定角度實現「開門」，另一功能鍵旋轉回原位實現「關門」。
+- 實作方式：
+  - 新增 `door.h` / `door.cpp`，使用 `ESP32Servo` 控制 servo B。
+  - Web 新增 `/door-open`、`/door-close` 與「開門」「關門」按鈕。
+  - PS4 使用 Square (`x`) 或 R1 開門、Circle (`b`) 或 L1 關門（邊緣觸發），呼叫 `doorOpen(2)` / `doorClose(2)`。
+- 來源碼：`doorSource`（0=NONE, 1=WEB, 2=PS4）、`isDoorOpen()`。
+- 新增或修改的 GPIO：
+  - `SERVO_B_PIN = 33`（**未驗證**）。
+- 新增控制參數：
+  - `SERVO_B_HOME_ANGLE = 0`、`SERVO_B_OPEN_ANGLE = 90`（**未驗證**）。
+- 編譯結果：
+  - FQBN `esp32-bluepad32:esp32:esp32` 編譯成功（未做實機測試）。
+- 尚未完成的事項：
+  - servo B 腳位、角度需實機驗證。
 
 ---
 

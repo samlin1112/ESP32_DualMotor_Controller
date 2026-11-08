@@ -4,6 +4,7 @@
 #include "controller.h"
 #include "elevator.h"
 #include "servo.h"
+#include "door.h"
 // ==================== PS4 ====================
 
 static ControllerPtr myController = nullptr;
@@ -248,11 +249,34 @@ static void handleServoPS4() {
   previousServoButton = currentServoButton;
 }
 
+static void handleDoorPS4() {
+  if (!myController || !myController->isConnected()) return;
+
+  static bool previousOpenButton = false;
+  static bool previousCloseButton = false;
+
+  // PS4 buttons: Square (x) or R1 = 開門; Circle (b) or L1 = 關門 (邊緣觸發)
+  bool currentOpenButton = myController->x() || myController->r1();
+  bool currentCloseButton = myController->b() || myController->l1();
+
+  if (currentOpenButton && !previousOpenButton) {
+    doorOpen(2); // 2 = PS4 來源
+  }
+
+  if (currentCloseButton && !previousCloseButton) {
+    doorClose(2); // 2 = PS4 來源
+  }
+
+  previousOpenButton = currentOpenButton;
+  previousCloseButton = currentCloseButton;
+}
+
 void updateController() {
   BP32.update();
   handlePS4();
   handleElevatorPS4();
   handleServoPS4();
+  handleDoorPS4();
   updateElevator();
   updateServo();
 }

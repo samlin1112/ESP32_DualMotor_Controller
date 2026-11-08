@@ -36,3 +36,9 @@ constexpr int SERVO_A_PIN = 32;                    // ESP32Servo 建議使用的
 constexpr int SERVO_A_HOME_ANGLE = 0;             // 復原位置
 constexpr int SERVO_A_ROTATE_ANGLE = 90;          // 按鍵觸發後旋轉角度
 constexpr unsigned long SERVO_A_HOLD_TIME_MS = 500; // 旋轉後維持時間，之後恢復原位
+
+// ==================== 伺服馬達 B（門 Door，待硬體驗證） ====================
+// 注意：以下 GPIO 與角度皆為預設值，尚未硬體驗證，請依實際接線修改
+constexpr int SERVO_B_PIN = 33;                    // ESP32Servo 建議使用的 PWM 腳位
+constexpr int SERVO_B_HOME_ANGLE = 0;             // 關門（原位）
+constexpr int SERVO_B_OPEN_ANGLE = 90;           // 開門旋轉角度
