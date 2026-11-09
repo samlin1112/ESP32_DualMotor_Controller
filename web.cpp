@@ -8,7 +8,22 @@
 
 static WebServer server(80);
 
-static String getHTML() {
+static const String& getHTML() {
+  ControlMode mode = getControlMode();
+  int speed = getFixedSpeed();
+  bool status = isFixedSpeedEnabled();
+
+  static String cachedHTML;
+  static ControlMode cachedMode = NONE;
+  static int cachedSpeed = -1;
+  static bool cachedStatus = false;
+  static bool hasCache = false;
+
+  if (hasCache && cachedMode == mode && cachedSpeed == speed &&
+      cachedStatus == status && cachedHTML.length() > 0) {
+    return cachedHTML;
+  }
+
   String html = R"rawliteral(
 <!DOCTYPE html>
 <html lang="zh-TW">
@@ -171,7 +186,13 @@ document.addEventListener('submit', function(e) {
     isFixedSpeedEnabled() ? "啟用中" : "已取消"
   );
 
-  return html;
+  cachedHTML = html;
+  cachedMode = mode;
+  cachedSpeed = speed;
+  cachedStatus = status;
+  hasCache = true;
+
+  return cachedHTML;
 }
 
 static void sendHTML() {

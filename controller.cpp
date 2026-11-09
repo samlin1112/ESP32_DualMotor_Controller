@@ -26,11 +26,11 @@ static int fixedSpeed = 0;
 static int webLeft = 0;
 static int webRight = 0;
 
-static int applyDeadZone(int value) {
+static inline int applyDeadZone(int value) {
   return (abs(value) < JOYSTICK_DEAD_ZONE) ? 0 : value;
 }
 
-static void updateControl(ControlMode mode, int left, int right) {
+static inline void updateControl(ControlMode mode, int left, int right) {
   controlMode = mode;
   setMotors(left, right);
 }

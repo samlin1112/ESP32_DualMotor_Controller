@@ -12,6 +12,7 @@ bool wifiMessagePrinted = false;
 
 void connectWiFi() {
   WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   Serial.println("Connecting Wi-Fi...");
 }

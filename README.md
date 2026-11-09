@@ -524,6 +524,15 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
 注意：以上是原始專案的歷史編譯基線，不代表目前修改後的程式已經成功編譯。
 
 
+### 12.6 最佳化後編譯結果（本次效能 / 穩定性 pass）
+
+- 狀態：成功，`EXIT_CODE=0`
+- FQBN：`esp32-bluepad32:esp32:esp32`
+- Flash（程式）：1,168,369 / 1,310,720 bytes（約 89%）
+- RAM（全域）：106,644 / 327,680 bytes（約 32%）
+- 重點：PS4/Web/馬達/elevator 核心功能不變；僅減少不必要 I/O 與字串重建。
+- 未做實機燒錄、Wi-Fi / PS4 / 馬達 / 電梯測試。
+
 ### 12.5 常見問題
 
 - `Bluepad32.h` 找不到：誤選 `esp32:esp32` board package；請選 `esp32-bluepad32:esp32`。
@@ -643,6 +652,36 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
   - 尚未實機燒錄與測試。
 - 尚未完成的事項：
   - Arduino/ESP32 toolchain 完整編譯、燒錄、實機驗證三層時間與 PS4 行為。
+
+### 13.7 2026-11-09 — 效能與穩定性最佳化 pass（功能不變）
+
+- 本次完成的功能：
+  - 馬達輸出：`setMotor()` 增加相同命令快取，避免不必要重複 `analogWrite`，降低 I/O 與抖動。
+  - Web HTML：`getHTML()` 增加快取（key = control mode / fixed speed / fixed-speed 狀態），避免每次請求重建整頁字串。
+  - 電梯計時：`beginMoveToPosition()` 將 `millis()` 取值合併為單一時間基準，減少重複取時與微小誤差。
+  - Wi-Fi：`connectWiFi()` 啟用 `WiFi.setAutoReconnect(true)` 提升斷線恢復穩定性。
+  - 內部 helpers：`applyDeadZone()` / `updateControl()` 標記 `inline`（僅編譯期最佳化，不改變行為）。
+- 修改的檔案：
+  - `motor.cpp`、`controller.cpp`、`elevator.cpp`、`web.cpp`、`ESP32_DualMotor_Controller.ino`、`README.md`
+- 新增或修改的 GPIO：
+  - 無。
+- 新增的控制參數：
+  - 無。
+- 編譯及測試結果：
+  - FQBN `esp32-bluepad32:esp32:esp32` 編譯成功，`EXIT_CODE=0`。
+  - Flash 1,168,369 / 1,310,720 bytes（約 89%）。
+  - RAM 106,644 / 327,680 bytes（約 32%）。
+  - 未做實機燒錄、Wi-Fi / PS4 / 馬達 / 電梯測試。
+- 安全性說明：
+  - 未改變任何控制語義、限位、停止條件與所有權仲裁；僅減少重複輸出與重建。
+- 未來修改提醒（cache / 計時變更相關）：
+  - `getHTML()` 只快取 control mode / fixed speed / 定速狀態；若 HTML 新增任一動態內容（IP、電梯位置、感測值、伺服狀態等），必須同步擴充 cache key，否則會送出過期頁面。
+  - `motorCaches[8]` 目前可容 8 組 distinct pin pairs；若新增馬達軸/通道且超過此數量，快取會退化為不快取（功能仍正常），但應同步評估容量。
+  - 其他模組不可直接 `analogWrite` setMotor 已管理的腳位；如需變更 PWM，應透過 `setMotor()`，避免快取狀態與硬體不一致。
+  - `WiFi.setAutoReconnect(true)` 是斷線恢復策略；若未來需要精確偵測連線狀態，不可假設「未斷線」。
+  - 電梯計時已合併單一 `millis()` 基準；修改移動時間/速度 calculations 時勿恢復為多次取時，以免微小誤差。
+- 尚未完成的事項：
+  - 實機驗證最佳化是否改善實際響應與穩定性；必要時以 Serial/profiler 量測 loop 時間。
 
 ---
 

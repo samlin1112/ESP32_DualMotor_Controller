@@ -169,9 +169,10 @@ static void beginMoveToPosition(long targetPos) {
   elevAutoStop = true;
   elevStartPosMs = elevPosMs;
   elevTargetPosMs = targetPos;
-  elevMoveStartMs = millis();
+  unsigned long now = millis();
+  elevMoveStartMs = now;
   unsigned long dur = (unsigned long)elevAbs(diff);
-  elevEndTime = millis() + dur;
+  elevEndTime = now + dur;
 
   if (diff > 0) {
     setElevatorMotor(ELEVATOR_SPEED);
