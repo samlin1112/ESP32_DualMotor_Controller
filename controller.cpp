@@ -163,15 +163,11 @@ static void handlePS4() {
     }
   }
 
-  // 搖桿回中央：定速啟用時恢復網頁最後指令
+  // 搖桿回中央：不論定速是否啟用，皆停止馬達
   if (x == 0 && y == 0) {
     if (controlMode == BLUETOOTH) {
-      if (fixedSpeedEnabled) {
-        updateControl(WEB, webLeft, webRight);
-      } else {
-        stopMotors();
-        controlMode = NONE;
-      }
+      stopMotors();
+      controlMode = NONE;
     }
     return;
   }

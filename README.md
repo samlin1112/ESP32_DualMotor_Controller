@@ -198,9 +198,7 @@ Web 定速時，方向指令會被 `applyWebSpeed()` 縮放到 `fixedSpeed` 幅�
 
 若 `x==0 && y==0`：
 
-- 若之前為 `BLUETOOTH`：
-  - 定速啟用：切回 `WEB` 模式輸出 `webLeft/webRight`（保持定速方向）
-  - 否則停止馬達、`controlMode = NONE`
+- 若之前為 `BLUETOOTH`：停止馬達、`controlMode = NONE`（不論定速是否啟用，皆停止）。
 
 ### 5.6 混合控制運算
 
@@ -437,7 +435,7 @@ const char* getControlModeName();
 - `PS4Bluepad32` 雖安裝，原始碼未使用；`ESP32Servo` 已在 servo.cpp 使用。
 - `JOYSTICK_DEAD_ZONE=35`，`TAKEOVER_THRESHOLD=45` 為硬編譯常數，需重新編譯調整。
 - `setFixedSpeed()` 會 `recordWebBaseline()`、設定 `webLeft = webRight = fixedSpeed`，並 `updateControl(WEB, ...)`；呼叫時就把控制權切到 WEB 並使馬達前進 fixedSpeed。
-- PS4 回中邏輯在 `fixedSpeedEnabled` 時恢復 `webLeft/webRight`，因此定速方向可能沿用舊的網頁指令。
+- PS4 回中邏輯在任何定速狀態下皆停止馬達，不再恢復 `webLeft/webRight`。
 - 無多手把管理；若多 PS4 連線，只保留最後 `myController`。
 - Web 輸入若非完整非負整數，route 忽略並仍回頁，不做錯誤提示。
 - `connectWiFi()` 與 `WiFi.reconnect()` 皆在 `loop`，無逾時/連線失敗中止。
