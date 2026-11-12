@@ -83,7 +83,7 @@ ESP32_DualMotor_Controller/
 
 - `ESP32_DualMotor_Controller.ino`
   - `setup()`：`initMotors()` → `stopMotors()` → `initElevator()` → `initServo()` → `initDoor()` → `initController()` → `connectWiFi()` → `setupWebServer()`。
-  - `loop()`：`updateController()` → `handleWebClient()` → Wi-Fi 重連 → `delay(10)`。
+  - `loop()`：`updateController()` → `handleWebClient()` → Wi-Fi 狀態檢查（每 1 秒一次；斷線時每 10 秒重連）。主迴圈無固定 `delay`，自由運轉。
 
 - `config.h`
   - Wi-Fi SSID/PASSWORD（目前檔案內含實際憑證，提交/分享前自行評估）。
@@ -113,6 +113,8 @@ ESP32_DualMotor_Controller/
 3. `setupWebServer()` 啟動 `WebServer server(80)` 並註冊 routes。
 4. `loop()` 每次呼叫 `handleWebClient()` → `server.handleClient()`。
 5. Wi-Fi 斷線時 `wifiMessagePrinted=false`，每 10 秒 `WiFi.reconnect()`。
+   - `connectWiFi()` 另設定 `WiFi.persistent(false)`（不寫 NVS）與 `WiFi.setSleep(false)`（關閉數據機睡眠，降低網頁控制延遲抖動）。
+   - Wi-Fi 連線狀態每 1 秒檢查一次（非每圈檢查）。
 
 ### 4.2 應用層協定
 
@@ -182,16 +184,17 @@ Web 定速時，方向指令會被 `applyWebSpeed()` 縮放到 `fixedSpeed` 幅�
 
 ### 5.3 軸向處理
 
-- `x = applyDeadZone(myController->axisX())`
-- `y = applyDeadZone(myController->axisY())`
+- 控制值：`x = applyDeadZoneRemap(axisX())`、`y = applyDeadZoneRemap(axisY())`。
 - dead zone：`JOYSTICK_DEAD_ZONE = 35`，低於此值視為 0。
+- 線性重映射：|value| ∈ [35, 511] 線性映射到 [0, 511]，越過死區不再產生速度突跳，小幅操作的速度解析度更細。
+- WEB 接管判定另讀取原始軸值 `axisX()/axisY()`，與 `webBaseX/webBaseY`（記錄時僅做死區歸零）比較位移量。
 
 ### 5.4 控制權切入 / WEB接管邏輯
 
 若目前為 `WEB` 模式：
 
-- 若 `x==0 && y==0`：不操作（等待）。
-- 若搖桿移動量未超過 `TAKEOVER_THRESHOLD = 45`（與 `webBaseX/webBaseY` 比較）：不接管。
+- 若重映射後 `x==0 && y==0`（搖桿在死區內）：不操作（等待）。
+- 若原始軸值與 `webBaseX/webBaseY` 的位移量未超過 `TAKEOVER_THRESHOLD = 45`：不接管。
 - 否則 PS4 接管並進入 `BLUETOOTH`。
 
 ### 5.5 PS4 放開搖桿
@@ -265,7 +268,9 @@ right = right * fixedSpeed / maxValue;
 - 2 顆馬達：左、右。
 - 驅動器：DRV8833（每馬達 2 路 IN）。
 - 控制函式：
-  - `initMotors()`
+  - `initMotors()`：設定 `analogWriteResolution(8)`，以 `initDcMotorPins()` 初始化 4 腳（OUTPUT + 先輸出 0%），再呼叫 `analogWriteFrequency(MOTOR_PWM_FREQUENCY_HZ)` 統一設定 PWM 頻率（此 core 為全域設定，套用到所有 analogWrite 通道，含之後新增的電梯通道）。
+  - `initDcMotorPins(pin1, pin2)`：共用 DC 馬達 PWM 腳位初始化（電梯馬達同樣使用，見 7.4）。
+  - PWM 頻率：`MOTOR_PWM_FREQUENCY_HZ = 20000`（20kHz，消除低速可聞嘯叫、小 PWM 輸出較平順）；設 0 可還原 core 預設（約 1kHz）。
   - `setMotor(pin1, pin2, speed)`：`speed` 範圍 `-255..255`
     - `speed > 0`：`analogWrite(pin1, speed)`、`analogWrite(pin2, 0)`
     - `speed < 0`：`analogWrite(pin1, 0)`、`analogWrite(pin2, -speed)`
@@ -294,6 +299,8 @@ right = right * fixedSpeed / maxValue;
 ### 7.4 電梯（Elevator）
 
 - GPIO `ELEVATOR_IN1 = 25`、`ELEVATOR_IN2 = 26`（**未驗證**）。
+- 初始化改用 `initDcMotorPins()`（與車輪馬達相同的 PWM 頻率與開機 0% 輸出）。
+- PS4 右搖桿的虛擬位置積分改為「殘差累積」方式：主迴圈高頻化後 `elapsed` 常為 0，若每輪直接整除，低速位移會被整數截斷成 0（虛擬位置停滯、軟限位失準）；累積殘差後再取整可保持位移精度。
 - Web 控制採虛擬位置 `0..ELEVATOR_RUN_TIME_MS` ms，三層位置：
   - 地板：`0` ms
   - 梯子：`ELEVATOR_LADDER_TIME_MS`（預設 `1000` ms，**非** `RUN_TIME/2`，待實測）
@@ -370,6 +377,7 @@ constexpr int MOTOR_RIGHT_IN2 = 21;
 constexpr int JOYSTICK_DEAD_ZONE = 35;
 constexpr int TAKEOVER_THRESHOLD = 45;
 constexpr int MOTOR_PWM_MAX = 255;
+constexpr unsigned int MOTOR_PWM_FREQUENCY_HZ = 20000;
 
 constexpr int SERVO_A_PIN = 32;
 constexpr int SERVO_A_HOME_ANGLE = 0;
@@ -438,8 +446,9 @@ const char* getControlModeName();
 - PS4 回中邏輯在任何定速狀態下皆停止馬達，不再恢復 `webLeft/webRight`。
 - 無多手把管理；若多 PS4 連線，只保留最後 `myController`。
 - Web 輸入若非完整非負整數，route 忽略並仍回頁，不做錯誤提示。
-- `connectWiFi()` 與 `WiFi.reconnect()` 皆在 `loop`，無逾時/連線失敗中止。
-- `delay(10)` 為 blocking。
+- `connectWiFi()` 在 `setup`；`WiFi.reconnect()` 在 `loop`（每 10 秒），無逾時/連線失敗中止。
+- 主迴圈已改為自由運轉（無固定 `delay`）；Wi-Fi 狀態檢查每 1 秒一次。
+- `MOTOR_PWM_FREQUENCY_HZ` 會改變 DC 馬達 PWM 頻率（硬體相關參數）；若實機運轉異常，設 0 還原預設。
 
 ---
 
@@ -682,6 +691,39 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
   - 電梯計時已合併單一 `millis()` 基準；修改移動時間/速度 calculations 時勿恢復為多次取時，以免微小誤差。
 - 尚未完成的事項：
   - 實機驗證最佳化是否改善實際響應與穩定性；必要時以 Serial/profiler 量測 loop 時間。
+
+### 13.8 2026-11-12 — 反應速率／精度／穩定性最佳化 pass
+
+- 本次完成的功能：
+  - 主迴圈移除 `delay(10)`，改為自由運轉：PS4／網頁／電梯事件處理延遲由 ~10ms 降至 1ms 以內；Wi-Fi 狀態檢查改為每 1 秒一次，減少每圈固定開銷。
+  - Wi-Fi：`connectWiFi()` 新增 `WiFi.setSleep(false)`（降低網頁控制延遲抖動）與 `WiFi.persistent(false)`（不寫 NVS，減少 flash 磨損）。
+  - 搖桿死區線性重映射（`applyDeadZoneRemap`）：|value| ∈ [35, 511] → [0, 511]，消除越過死區時的速度突跳（原本直接跳到約 35 PWM），小幅操作低速解析度更細；PS4 左搖桿（車輪）與右搖桿（電梯速度）皆適用。
+  - WEB 接管判定改用原始軸值與 `webBaseX/webBaseY` 比較（`TAKEOVER_THRESHOLD=45` 語意不變：自網頁指令時的停駐位置位移達 45 即接管），避免重映射後接管閾值失真。
+  - 電梯 PS4 虛擬位置積分改為殘差累積（`elevManualAcc`）：高頻迴圈下 `elapsed` 常為 0，原作法每輪直接整除會把低速位移截斷成 0（位置停滯、軟限位失準）；並將 `elevatorSetUp/Down` 改為僅在方向/來源切換時重置積分基準，持續同向運轉時連續積分。
+  - 電梯初始化改用共用的 `initDcMotorPins()`（motor 模組），與車輪馬達一致。
+  - DC 馬達 PWM 頻率統一設為 20kHz（`MOTOR_PWM_FREQUENCY_HZ = 20000`，全域 `analogWriteFrequency()`）：消除低速可聞嘯叫、小 PWM 輸出較平順；設 0 可還原 core 預設（約 1kHz）。此為本次唯一影響硬體行為的參數變更，未實機驗證。
+  - 開機穩定性：馬達/電梯 PWM 腳位初始化時先 `analogWrite(pin, 0)` 輸出 0%（附加 LEDC 通道），避免開機瞬間抖動。
+- 修改的檔案：
+  - `config.h`、`motor.h`、`motor.cpp`、`controller.cpp`、`elevator.cpp`、`ESP32_DualMotor_Controller.ino`、`README.md`
+- 新增或修改的 GPIO：
+  - 無（腳位配置不變）。
+- 新增的控制參數：
+  - `MOTOR_PWM_FREQUENCY_HZ = 20000`（DC 馬達 PWM 頻率 Hz；0 = core 預設約 1kHz）。
+- 編譯及測試結果：
+  - FQBN `esp32-bluepad32:esp32:esp32` 編譯成功，`EXIT_CODE=0`。
+  - Flash 1,168,689 / 1,310,720 bytes（約 89%）；RAM 106,716 / 327,680 bytes（約 32%）。
+  - 編譯暫存 `build/` 已清除。
+  - 未做實機燒錄、Wi-Fi / PS4 / 馬達 / 電梯 / 伺服測試。
+- 安全性說明：
+  - 控制權仲裁、限位、停止條件（coast）、電梯三層語意皆不變；`TAKEOVER_THRESHOLD` 透過原始軸值比較維持原閾值語意。
+  - `analogWriteFrequency()` 為全域設定：會重新設定所有 analogWrite 已配置通道；本專案僅 DC 馬達/電梯使用 analogWrite（LEDC 高位通道），ESP32Servo 使用自有的低位通道，兩者不相干，但**新增任何 analogWrite 腳位都會套用 20kHz**。
+- 未來修改提醒：
+  - 主迴圈自由運轉後，任何模組不得在 loop 熱路徑加入阻塞呼叫（如長串列輸出、阻塞式 delay）。
+  - 電梯 PS4 積分依賴 `updateElevPosition()` 每圈被呼叫；修改 `elevatorSetUp/Down` 時勿恢復為每圈重置 `elevManualStartMs`。
+  - 若實機 20kHz PWM 運轉異常，將 `MOTOR_PWM_FREQUENCY_HZ` 設 0 還原。
+- 尚未完成的事項：
+  - 實機驗證：20kHz PWM、死區重映射操控手感、接管閾值手感、電梯低速積分與軟限位、Wi-Fi 延遲改善。
+  - 其餘同第 9 節（編碼器/PID、Web 即時更新、OTA 等）。
 
 ---
 

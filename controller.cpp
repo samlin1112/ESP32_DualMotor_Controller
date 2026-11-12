@@ -30,6 +30,19 @@ static inline int applyDeadZone(int value) {
   return (abs(value) < JOYSTICK_DEAD_ZONE) ? 0 : value;
 }
 
+// 控制映射：|value| ∈ [死區, 511] 線性重映射到 [0, 511]。
+// 原本死區邊緣會直接跳到約 35 PWM（速度突跳）；重映射後小幅操作
+// 可從 0 平滑起速，低速解析度更細（精度優化）。
+static inline int applyDeadZoneRemap(int value) {
+  int magnitude = abs(value);
+  if (magnitude < JOYSTICK_DEAD_ZONE) return 0;
+
+  int span = 512 - JOYSTICK_DEAD_ZONE;
+  int mapped = (long)(magnitude - JOYSTICK_DEAD_ZONE) * 512 / span;
+  if (mapped > 511) mapped = 511;
+  return (value < 0) ? -mapped : mapped;
+}
+
 static inline void updateControl(ControlMode mode, int left, int right) {
   controlMode = mode;
   setMotors(left, right);
@@ -150,15 +163,20 @@ void cancelFixedSpeed() {
 static void handlePS4() {
   if (!myController || !myController->isConnected()) return;
 
-  int x = applyDeadZone(myController->axisX());
-  int y = applyDeadZone(myController->axisY());
+  // 原始軸值供接管判定使用；控制值使用重映射後的 x/y
+  int rawX = myController->axisX();
+  int rawY = myController->axisY();
+
+  int x = applyDeadZoneRemap(rawX);
+  int y = applyDeadZoneRemap(rawY);
 
   // 網頁控制時，必須有新的明顯搖桿操作才能接管
+  // （與 webBase 的位移量用「原始軸值」比較，閾值語意與先前一致）
   if (controlMode == WEB) {
     if (x == 0 && y == 0) return;
 
-    if (abs(x - webBaseX) < TAKEOVER_THRESHOLD &&
-        abs(y - webBaseY) < TAKEOVER_THRESHOLD) {
+    if (abs(rawX - webBaseX) < TAKEOVER_THRESHOLD &&
+        abs(rawY - webBaseY) < TAKEOVER_THRESHOLD) {
       return;
     }
   }
@@ -204,7 +222,8 @@ static void handlePS4() {
 static void handleElevatorPS4() {
   if (!myController || !myController->isConnected()) return;
 
-  int ry = applyDeadZone(myController->axisRY());
+  // 電梯速度同樣使用重映射，小幅操作可得到較低且平順的速度
+  int ry = applyDeadZoneRemap(myController->axisRY());
 
   // 搖桿回死區：只停止手把本身控制的電梯
   if (ry == 0) {

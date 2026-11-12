@@ -23,6 +23,11 @@ constexpr int TAKEOVER_THRESHOLD = 45;
 // PWM 範圍：0~255
 constexpr int MOTOR_PWM_MAX = 255;
 
+// DC 馬達 PWM 頻率（Hz）。
+// 20000（20kHz）為直流馬達常用頻率：可消除低速時的可聞嘯叫，並讓小 PWM 輸出較平順。
+// 若實機運轉異常，設 0 可還原為 Arduino core 預設頻率（約 1kHz）。
+constexpr unsigned int MOTOR_PWM_FREQUENCY_HZ = 20000;
+
 // ==================== 電梯（待硬體驗證） ====================
 // 以下 GPIO 為預設值，請依實際接線修改
 constexpr int ELEVATOR_IN1 = 25;

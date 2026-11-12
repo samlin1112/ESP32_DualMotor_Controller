@@ -35,7 +35,7 @@ static long elevTargetPosMs = 0;
 static unsigned long elevMoveStartMs = 0;
 
 static unsigned long elevManualStartMs = 0;
-static long elevManualStartPos = 0;
+static long elevManualAcc = 0;   // 殘差累積器（單位：ms×PWM），避免整數截斷位移誤差
 static int elevManualSign = 0;
 static int elevManualSpeedMag = 0;
 
@@ -46,8 +46,8 @@ static void setElevatorMotor(int speed) {
 // ==================== 初始化 ====================
 
 void initElevator() {
-  pinMode(ELEVATOR_IN1, OUTPUT);
-  pinMode(ELEVATOR_IN2, OUTPUT);
+  // 與車輪馬達相同的 PWM 初始化（含頻率、開機先輸出 0%）
+  initDcMotorPins(ELEVATOR_IN1, ELEVATOR_IN2);
   setElevatorMotor(0);
 
   elevState = ELEV_STOP;
@@ -60,7 +60,7 @@ void initElevator() {
   elevTargetPosMs = 0;
   elevMoveStartMs = 0;
   elevManualStartMs = 0;
-  elevManualStartPos = 0;
+  elevManualAcc = 0;
   elevManualSign = 0;
   elevManualSpeedMag = 0;
 
@@ -100,20 +100,24 @@ static void updateElevPosition() {
     if (elevPosMs > (long)ELEVATOR_RUN_TIME_MS) elevPosMs = (long)ELEVATOR_RUN_TIME_MS;
   } else if (elevSource == ELEV_SOURCE_PS4) {
     if (elevManualSpeedMag <= 0) elevManualSpeedMag = 1;
+
     long elapsed = (long)(now - elevManualStartMs);
-    if (elapsed < 0) elapsed = 0;
+    elevManualStartMs = now;
 
     long divisor = (ELEVATOR_SPEED > 0) ? (long)ELEVATOR_SPEED : 1;
-    long dist = (long)elapsed * elevManualSpeedMag / divisor;
 
-    if (elevManualSign >= 0) {
-      elevPosMs = elevManualStartPos + dist;
-    } else {
-      elevPosMs = elevManualStartPos - dist;
-    }
+    // 先累積殘差再取整：高頻主迴圈下 elapsed 常為 0，
+    // 若每輪直接整除，低速位移會被截斷成 0（虛擬位置停滯、軟限位失準）。
+    long acc = elevManualAcc + elapsed * elevManualSpeedMag;
+    long dist = acc / divisor;
+    elevManualAcc = acc - dist * divisor;
 
-    if (elevPosMs < 0) elevPosMs = 0;
-    if (elevPosMs > (long)ELEVATOR_RUN_TIME_MS) elevPosMs = (long)ELEVATOR_RUN_TIME_MS;
+    long newPos = elevPosMs + ((elevManualSign >= 0) ? dist : -dist);
+
+    if (newPos < 0) newPos = 0;
+    if (newPos > (long)ELEVATOR_RUN_TIME_MS) newPos = (long)ELEVATOR_RUN_TIME_MS;
+
+    elevPosMs = newPos;
   }
 }
 
@@ -154,6 +158,7 @@ static void beginMoveToPosition(long targetPos) {
     elevSource = ELEV_SOURCE_NONE;
     elevAutoStop = false;
     elevManualSpeedMag = 0;
+    elevManualAcc = 0;
     elevPosMs = targetPos;
     elevStartPosMs = elevPosMs;
     elevTargetPosMs = elevPosMs;
@@ -237,22 +242,25 @@ void elevatorSetUp(int speed) {
     elevSource = ELEV_SOURCE_NONE;
     elevAutoStop = false;
     elevManualSpeedMag = 0;
+    elevManualAcc = 0;
     return;
   }
 
   int mag = constrain(speed, 0, MOTOR_PWM_MAX);
   if (mag < 1) mag = 1;
 
-  if (elevState != ELEV_STOP && elevState != ELEV_UP) {
+  // 只在方向/來源切換時停機並重置積分基準；
+  // 持續同向運轉時不重置，讓虛擬位置連續積分（避免截斷與速度斷續）。
+  if (elevState != ELEV_UP || elevSource != ELEV_SOURCE_PS4) {
     updateElevPosition();
     setElevatorMotor(0);
+    elevManualStartMs = millis();
+    elevManualAcc = 0;
   }
 
   elevState = ELEV_UP;
   elevSource = ELEV_SOURCE_PS4;
   elevAutoStop = false;
-  elevManualStartPos = elevPosMs;
-  elevManualStartMs = millis();
   elevManualSign = 1;
   elevManualSpeedMag = mag;
 
@@ -271,22 +279,24 @@ void elevatorSetDown(int speed) {
     elevSource = ELEV_SOURCE_NONE;
     elevAutoStop = false;
     elevManualSpeedMag = 0;
+    elevManualAcc = 0;
     return;
   }
 
   int mag = constrain(speed, 0, MOTOR_PWM_MAX);
   if (mag < 1) mag = 1;
 
-  if (elevState != ELEV_STOP && elevState != ELEV_DOWN) {
+  // 只在方向/來源切換時停機並重置積分基準（同 elevatorSetUp）
+  if (elevState != ELEV_DOWN || elevSource != ELEV_SOURCE_PS4) {
     updateElevPosition();
     setElevatorMotor(0);
+    elevManualStartMs = millis();
+    elevManualAcc = 0;
   }
 
   elevState = ELEV_DOWN;
   elevSource = ELEV_SOURCE_PS4;
   elevAutoStop = false;
-  elevManualStartPos = elevPosMs;
-  elevManualStartMs = millis();
   elevManualSign = -1;
   elevManualSpeedMag = mag;
 
@@ -307,6 +317,7 @@ void elevatorStop() {
   elevAutoStop = false;
   elevManualSpeedMag = 0;
   elevManualSign = 0;
+  elevManualAcc = 0;
 
   elevStartPosMs = elevPosMs;
   elevTargetPosMs = elevPosMs;
@@ -328,6 +339,7 @@ void updateElevator() {
       elevSource = ELEV_SOURCE_NONE;
       elevManualSpeedMag = 0;
       elevManualSign = 0;
+      elevManualAcc = 0;
       elevEndTime = 0;
       elevStartPosMs = elevPosMs;
       elevTargetPosMs = elevPosMs;

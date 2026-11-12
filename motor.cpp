@@ -2,13 +2,29 @@
 #include "config.h"
 #include "motor.h"
 
+// 初始化單一 PWM 腳位：
+// 設為 OUTPUT 並先輸出 0%（附加 LEDC 通道），避免開機瞬間馬達抖動。
+// PWM 頻率由 initMotors() 呼叫 analogWriteFrequency() 統一設定
+//（此 core 為全域設定：一次套用到所有 analogWrite 通道，含之後新增的電梯通道）。
+static void initDcPwmPin(int pin) {
+  pinMode(pin, OUTPUT);
+  analogWrite(pin, 0);
+}
+
+void initDcMotorPins(int pin1, int pin2) {
+  initDcPwmPin(pin1);
+  initDcPwmPin(pin2);
+}
+
 void initMotors() {
   analogWriteResolution(8);
 
-  pinMode(MOTOR_LEFT_IN1, OUTPUT);
-  pinMode(MOTOR_LEFT_IN2, OUTPUT);
-  pinMode(MOTOR_RIGHT_IN1, OUTPUT);
-  pinMode(MOTOR_RIGHT_IN2, OUTPUT);
+  initDcMotorPins(MOTOR_LEFT_IN1, MOTOR_LEFT_IN2);
+  initDcMotorPins(MOTOR_RIGHT_IN1, MOTOR_RIGHT_IN2);
+
+  if (MOTOR_PWM_FREQUENCY_HZ > 0) {
+    analogWriteFrequency(MOTOR_PWM_FREQUENCY_HZ);
+  }
 }
 
 struct MotorChannelCache {
