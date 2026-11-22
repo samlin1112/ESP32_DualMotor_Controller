@@ -138,7 +138,7 @@ ESP32_DualMotor_Controller/
 | GET | `/right` | `webCommand(255, -255)` |
 | GET | `/stop` | `webCommand(0, 0)` |
 | GET | `/elev-top` | 電梯移動至塔頂（虛擬位置 = `ELEVATOR_RUN_TIME_MS`） |
-| GET | `/elev-ladder` | 電梯移動至梯子（虛擬位置 = `ELEVATOR_LADDER_TIME_MS`） |
+| GET | `/elev-ladder` | 電梯移動至高樼（相容舊路由） |
 | GET | `/elev-floor` | 電梯移動至地板（虛擬位置 = `0`） |
 | GET | `/elev-stop` | 電梯立即停止（優先權最高） |
 | GET | `/elev-up` | 相容舊路徑：從目前層向上移動一層 |
@@ -301,10 +301,9 @@ right = right * fixedSpeed / maxValue;
 - GPIO `ELEVATOR_IN1 = 25`、`ELEVATOR_IN2 = 26`（**未驗證**）。
 - 初始化改用 `initDcMotorPins()`（與車輪馬達相同的 PWM 頻率與開機 0% 輸出）。
 - PS4 右搖桿的虛擬位置積分改為「殘差累積」方式：主迴圈高頻化後 `elapsed` 常為 0，若每輪直接整除，低速位移會被整數截斷成 0（虛擬位置停滯、軟限位失準）；累積殘差後再取整可保持位移精度。
-- Web 控制採虛擬位置 `0..ELEVATOR_RUN_TIME_MS` ms，三層位置：
-  - 地板：`0` ms
-  - 梯子：`ELEVATOR_LADDER_TIME_MS`（預設 `1000` ms，**非** `RUN_TIME/2`，待實測）
-  - 塔頂：`ELEVATOR_RUN_TIME_MS`（預設 `2000` ms）
+- Web 控制採虛擬位置 `0..ELEVATOR_RUN_TIME_MS` ms，兩層位置：
+  - 低樼（地板）：`0` ms
+  - 高樼（塔頂）：`ELEVATOR_RUN_TIME_MS`（預設 `2000` ms）
 - Web 目標層路由：`/elev-top`、`/elev-ladder`、`/elev-floor`、`/elev-stop`；
   舊路由 `/elev-up`、`/elev-down` 仍保留為相容層級移動。
 - `ELEVATOR_SPEED = 255`（PWM）為 Web 移動基準速度；位置為時間估計，無編碼器/PID。
@@ -341,11 +340,11 @@ right = right * fixedSpeed / maxValue;
 - [x] 編譯通過（`esp32-bluepad32:esp32:esp32`，EXIT_CODE=0）。
 - [x] ADC/PWM 8-bit (`analogWriteResolution(8)`)。
 - [x] 伺服馬達 A 基礎控制（Web `/servo-a` + PS4 Cross，旋转 hold 後非阻塞恢復）。
-- [x] 電梯三層 Web 目標移動（塔頂 / 梯子 / 地板）與停止；PS4 右搖桿手動上升/下降保留；虛擬位置自動停車（未硬體驗證）。
+- [x] 電梯兩層 Web 目標移動（高樼 / 低樼）與停止；PS4 右搖桿手動上升/下降保留；虛擬位置自動停車（未硬體驗證）。
 ---
 ## 9. 目前尚未完成的功能
 
-- [ ] 電梯三層 Web 目標移動與停止、PS4 右搖桿、虛擬位置/時間校正（未硬體驗證）。
+- [ ] 電梯 Web 目標移動的其他驗證（PS4 右搖桿、虛擬位置/時間校正）（未硬體驗證）。
 - [ ] 伺服馬達 A 實機驗證（pin、角度、PWM 資源冲突）。
 - [ ] 馬達編碼器/RPM 量測。
 - [ ] 閉迴路 PID 定速（目前僅 PWM）。
@@ -724,6 +723,14 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
 - 尚未完成的事項：
   - 實機驗證：20kHz PWM、死區重映射操控手感、接管閾值手感、電梯低速積分與軟限位、Wi-Fi 延遲改善。
   - 其餘同第 9 節（編碼器/PID、Web 即時更新、OTA 等）。
+
+### 13.9 2026-11-22 — 電梯兩層位置（低樼 / 高樼）改版
+
+- 需求：原本電梯上升下降有三個位置（地板 / 梯子 / 塔頂），改為只有低樼（地板）與高樼（塔頂）兩個位置。
+- 修改：`ELEV_LEVEL_POS_MS` 改為 `[2]`（`0` / `ELEVATOR_RUN_TIME_MS`）；`nearestLevel` 迴圈上限與 `beginMoveToLevel` 的層上限改為 1；`elevatorTopWeb()` 改為移動到高樼；舊版 `elevatorUpWeb()` / `elevatorDownWeb()` 映射到新兩層；`elevatorLadderWeb()` 相容別名改為移動到高樼。
+- 移除：`config.h` 中不再使用的 `ELEVATOR_LADDER_TIME_MS`。
+- 未變動：PS4 觸發、`elevatorStop()`、`updateElevator()` 等其他功能。
+- 編譯及測試結果：`arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32` 通過；Flash 1,168,589 / 1,310,720 bytes（約 89%），RAM 106,716 / 327,680 bytes（約 32%）。
 
 ---
 

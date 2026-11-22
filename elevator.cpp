@@ -18,10 +18,9 @@ enum ElevatorSource {
   ELEV_SOURCE_PS4
 };
 
-static const unsigned long ELEV_LEVEL_POS_MS[3] = {
-  0UL,
-  ELEVATOR_LADDER_TIME_MS,
-  ELEVATOR_RUN_TIME_MS
+static const unsigned long ELEV_LEVEL_POS_MS[2] = {
+  0UL,                    // 低樼（地板）
+  ELEVATOR_RUN_TIME_MS    // 高樼（塔頂）
 };
 
 static ElevatorState elevState = ELEV_STOP;
@@ -135,7 +134,7 @@ static void prepareDirection(ElevatorState newState) {
 static int nearestLevel(long pos) {
   int best = 0;
   long bestDiff = elevAbs(pos - (long)ELEV_LEVEL_POS_MS[0]);
-  for (int i = 1; i < 3; i++) {
+  for (int i = 1; i < 2; i++) {
     long d = elevAbs(pos - (long)ELEV_LEVEL_POS_MS[i]);
     if (d < bestDiff) {
       bestDiff = d;
@@ -188,14 +187,14 @@ static void beginMoveToPosition(long targetPos) {
 
 static void beginMoveToLevel(int level) {
   if (level < 0) level = 0;
-  if (level > 2) level = 2;
+  if (level > 1) level = 1;
   beginMoveToPosition((long)ELEV_LEVEL_POS_MS[level]);
 }
 
-// ==================== Web 觸發：三層高度 ====================
+// ==================== Web 觸發：兩層高度 ====================
 
 void elevatorTopWeb() {
-  beginMoveToLevel(2);
+  beginMoveToLevel(1);  // 高樼（塔頂）
 }
 
 void elevatorLadderWeb() {
@@ -219,7 +218,7 @@ void elevatorBottomWeb() { elevatorFloorWeb(); }
 void elevatorUpWeb() {
   updateElevPosition();
   int lvl = nearestLevel(elevPosMs);
-  if (lvl < 2) lvl++;
+  if (lvl < 1) lvl++;
   beginMoveToLevel(lvl);
 }
 

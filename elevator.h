@@ -5,7 +5,7 @@
 
 void initElevator();
 
-// Web 觸發：移動到三個指定高度（塔頂 / 梯子 / 地板）
+// Web 觸發：移動到兩個指定高度（低樼 / 高樼）
 void elevatorTopWeb();
 void elevatorLadderWeb();
 void elevatorFloorWeb();
