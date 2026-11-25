@@ -138,7 +138,7 @@ ESP32_DualMotor_Controller/
 | GET | `/right` | `webCommand(255, -255)` |
 | GET | `/stop` | `webCommand(0, 0)` |
 | GET | `/elev-top` | 電梯移動至塔頂（虛擬位置 = `ELEVATOR_RUN_TIME_MS`） |
-| GET | `/elev-ladder` | 電梯移動至高樼（相容舊路由） |
+| GET | `/elev-ladder` | 電梯移動至塔頂（行為同 `/elev-top`，相容舊路由；頁面已無此按鈕） |
 | GET | `/elev-floor` | 電梯移動至地板（虛擬位置 = `0`） |
 | GET | `/elev-stop` | 電梯立即停止（優先權最高） |
 | GET | `/elev-up` | 相容舊路徑：從目前層向上移動一層 |
@@ -304,8 +304,9 @@ right = right * fixedSpeed / maxValue;
 - Web 控制採虛擬位置 `0..ELEVATOR_RUN_TIME_MS` ms，兩層位置：
   - 低樼（地板）：`0` ms
   - 高樼（塔頂）：`ELEVATOR_RUN_TIME_MS`（預設 `2000` ms）
-- Web 目標層路由：`/elev-top`、`/elev-ladder`、`/elev-floor`、`/elev-stop`；
-  舊路由 `/elev-up`、`/elev-down` 仍保留為相容層級移動。
+- Web 目標層路由：`/elev-top`（高樼）、`/elev-floor`（低樼）、`/elev-stop`；
+  `/elev-ladder` 保留為相容舊路由（行為同 `/elev-top`），舊路由 `/elev-up`、`/elev-down` 仍保留為相容層級移動。
+- Web 頁面電梯按鈕只有兩個層：「塔頂」「地板」，另加「停止」（原「梯子」按鈕已移除）。
 - `ELEVATOR_SPEED = 255`（PWM）為 Web 移動基準速度；位置為時間估計，無編碼器/PID。
 - PS4 右搖桿仍可手動上升/下降，回死區或撞到軟限位停止。
 - Web 目標移動、停止優先於自動停車；PS4 與 Web 透過 `elevatorSource`（0=NONE, 1=WEB, 2=PS4）仲裁，避免覆蓋。
@@ -729,8 +730,9 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
 - 需求：原本電梯上升下降有三個位置（地板 / 梯子 / 塔頂），改為只有低樼（地板）與高樼（塔頂）兩個位置。
 - 修改：`ELEV_LEVEL_POS_MS` 改為 `[2]`（`0` / `ELEVATOR_RUN_TIME_MS`）；`nearestLevel` 迴圈上限與 `beginMoveToLevel` 的層上限改為 1；`elevatorTopWeb()` 改為移動到高樼；舊版 `elevatorUpWeb()` / `elevatorDownWeb()` 映射到新兩層；`elevatorLadderWeb()` 相容別名改為移動到高樼。
 - 移除：`config.h` 中不再使用的 `ELEVATOR_LADDER_TIME_MS`。
+- 同步修正（前次漏改）：`web.cpp` 頁面移除與「塔頂」重複的「梯子」按鈕（`/elev-ladder` 路由仍保留為相容）；第 4.3 節路由表與第 7.4 節說明改為兩層語意並標註 `/elev-ladder` 為相容路由。
 - 未變動：PS4 觸發、`elevatorStop()`、`updateElevator()` 等其他功能。
-- 編譯及測試結果：`arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32` 通過；Flash 1,168,589 / 1,310,720 bytes（約 89%），RAM 106,716 / 327,680 bytes（約 32%）。
+- 編譯及測試結果：`arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32` 通過；Flash 1,168,541 / 1,310,720 bytes（約 89%），RAM 106,716 / 327,680 bytes（約 32%）。（含上述同步修正後複驗，`EXIT_CODE=0`）
 
 ---
 

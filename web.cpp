@@ -125,7 +125,6 @@ value="%SPEED%" required>
 
 <p>
 <a href="/elev-top"><button>塔頂</button></a>
-<a href="/elev-ladder"><button>梯子</button></a>
 <a href="/elev-floor"><button>地板</button></a>
 <a href="/elev-stop"><button class="stop">停止</button></a>
 </p>
@@ -262,6 +261,7 @@ void setupWebServer() {
     sendHTML();
   });
 
+  // 相容舊路由：兩層版已無中層，等同 /elev-top（頁面不再顯示此按鈕）
   server.on("/elev-ladder", HTTP_GET, []() {
     elevatorLadderWeb();
     sendHTML();
