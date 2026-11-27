@@ -19,6 +19,7 @@
   - 網頁控制與 PS4 控制權仲裁，避免 PS4 小幅抖動覆蓋網頁指令。
 - 目前 **沒有** 編碼器、PID、RPM 閉迴路速度控制；所謂「定速」為固定 PWM。
 - 已新增伺服馬達 A 基礎控制（Web 觸發 + PS4 Cross 鈕觸發），採用 ESP32Servo，非阻塞旋轉後自動恢復。
+- 已新增伺服馬達 C「左右移動」控制（Web 左移/右移按鈕 + PS4 十字鍵 D-pad 左/右），按左移到固定角度、按右移到固定角度，到角後維持。
 - 腳位/角度/時間為待硬體驗證的預設值，請依實際接線與 `config.h` 調整。
 
 Git：
@@ -73,7 +74,8 @@ ESP32_DualMotor_Controller/
 ├─ elevator.h / elevator.cpp          # Web 電梯控制狀態機
 ├─ servo.h / servo.cpp               # Servo A 旋轉/恢復狀態機
 ├─ door.h / door.cpp                  # 伺服馬達 B 門控制（開/關）
-├─ controller.h / controller.cpp     # Bluepad32 PS4、控制權仲裁、網頁定速、伺服 A 按鍵
+├─ servo_c.h / servo_c.cpp            # 伺服馬達 C 左右移動（固定角度）控制
+├─ controller.h / controller.cpp     # Bluepad32 PS4、控制權仲裁、網頁定速、伺服 A/B/C 按鍵
 ├─ web.h / web.cpp                    # HTML 介面與 HTTP route
 ├─ README.md                          # 本文件
 └─ .git/                              # 版本控制
@@ -143,6 +145,11 @@ ESP32_DualMotor_Controller/
 | GET | `/elev-stop` | 電梯立即停止（優先權最高） |
 | GET | `/elev-up` | 相容舊路徑：從目前層向上移動一層 |
 | GET | `/elev-down` | 相容舊路徑：從目前層向下移動一層 |
+| GET | `/servo-a` | 觸發伺服馬達 A 旋轉固定角度後自動恢復 |
+| GET | `/door-open` | 開門（servo B → `SERVO_B_OPEN_ANGLE`） |
+| GET | `/door-close` | 關門（servo B → `SERVO_B_HOME_ANGLE`） |
+| GET | `/servo-c-left` | 伺服馬達 C 移到左側固定角度 |
+| GET | `/servo-c-right` | 伺服馬達 C 移到右側固定角度 |
 
 ### 4.4 控制資料流（Web）
 
@@ -255,6 +262,7 @@ right = right * fixedSpeed / maxValue;
 - 序列埠：GPIO 不由本專案明確指定（使用預設 USB/UART）。
 - 伺服馬達 A PWM pin：`SERVO_A_PIN=32`（預設，尚未驗證）。
 - 伺服馬達 B（門）PWM pin：`SERVO_B_PIN=33`（預設，尚未驗證）。
+- 伺服馬達 C（左右移動）PWM pin：`SERVO_C_PIN=13`（預設，尚未驗證）。
 - Wi-Fi/BT 無外部 GPIO。
 
 請勿在文件/尚未驗證時修改以上腳位；任何 GPIO 變動都要記錄於開發交接紀錄。
@@ -311,6 +319,17 @@ right = right * fixedSpeed / maxValue;
 - PS4 右搖桿仍可手動上升/下降，回死區或撞到軟限位停止。
 - Web 目標移動、停止優先於自動停車；PS4 與 Web 透過 `elevatorSource`（0=NONE, 1=WEB, 2=PS4）仲裁，避免覆蓋。
 
+### 7.5 伺服馬達 C（左右移動）
+
+- 已新增伺服馬達 C「左右移動」控制（`servo_c.h` / `servo_c.cpp`），使用 `ESP32Servo`。
+- 預設腳位 `SERVO_C_PIN=13`、左角度 `SERVO_C_LEFT_ANGLE=0`、右角度 `SERVO_C_RIGHT_ANGLE=180`（**未驗證**）。
+- 行為：**位置式**（非定時恢復）。按「左」移到左固定角度、按「右」移到右固定角度，到角後維持不動，直到下一次指令；開機初始化停在左角度。
+- 角度一律 `constrain` 到 `0..180`。
+- Web 路由：`/servo-c-left`、`/servo-c-right`，頁面新增「左移」「右移」按鈕。
+- PS4 使用十字鍵 D-pad 左/右（`myController->dpad() & DPAD_LEFT` / `DPAD_RIGHT`，邊緣觸發），呼叫 `servoMoveLeft(2)` / `servoMoveRight(2)`。
+- 來源碼：`servoCSource`（0=NONE, 1=WEB, 2=PS4）；狀態查詢 `getServoCSource()`、`getServoCAngle()`。
+- 與車輪馬達無關：不寫 DC 馬達/elevator 輸出，也不改變控制權仲裁。
+
 ### 7.3 驅動器注意
 
 - DRV8833 的 VM/VCC/STBY/_CURRENT_LIMIT 與供電接法不由本 README 提供；請依硬體圖與晶片手冊。
@@ -342,11 +361,13 @@ right = right * fixedSpeed / maxValue;
 - [x] ADC/PWM 8-bit (`analogWriteResolution(8)`)。
 - [x] 伺服馬達 A 基礎控制（Web `/servo-a` + PS4 Cross，旋转 hold 後非阻塞恢復）。
 - [x] 電梯兩層 Web 目標移動（高樼 / 低樼）與停止；PS4 右搖桿手動上升/下降保留；虛擬位置自動停車（未硬體驗證）。
+- [x] 伺服馬達 C 左右移動：Web `/servo-c-left` `/servo-c-right` 與頁面「左移/右移」按鈕；PS4 D-pad 左/右邊緣觸發；移到固定角度後維持（未硬體驗證）。
 ---
 ## 9. 目前尚未完成的功能
 
 - [ ] 電梯 Web 目標移動的其他驗證（PS4 右搖桿、虛擬位置/時間校正）（未硬體驗證）。
 - [ ] 伺服馬達 A 實機驗證（pin、角度、PWM 資源冲突）。
+- [ ] 伺服馬達 C（左右移動）實機驗證（pin 13、角度 0/180、與 A/B 的 PWM 資源）。
 - [ ] 馬達編碼器/RPM 量測。
 - [ ] 閉迴路 PID 定速（目前僅 PWM）。
 - [ ] 持久化設定（重新開機後 fixed speed 不保存）。
@@ -387,6 +408,10 @@ constexpr unsigned long SERVO_A_HOLD_TIME_MS = 500;
 constexpr int SERVO_B_PIN = 33;
 constexpr int SERVO_B_HOME_ANGLE = 0;
 constexpr int SERVO_B_OPEN_ANGLE = 90;
+
+constexpr int SERVO_C_PIN = 13;
+constexpr int SERVO_C_LEFT_ANGLE = 0;
+constexpr int SERVO_C_RIGHT_ANGLE = 180;
 
 ```
 
@@ -431,6 +456,16 @@ const char* getControlModeName();
 ### 10.5 web 內部狀態
 
 - `static WebServer server(80);`
+
+### 10.6 servo_c 模組 API
+
+```cpp
+void initServoC();
+void servoMoveLeft(int source = 0);   // 1 = Web, 2 = PS4
+void servoMoveRight(int source = 0);
+int getServoCSource();               // 0=NONE, 1=WEB, 2=PS4
+int getServoCAngle();                 // 0~180，開機預設為左側角度
+```
 
 ---
 ## 11. 已知問題及注意事項
@@ -733,6 +768,32 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
 - 同步修正（前次漏改）：`web.cpp` 頁面移除與「塔頂」重複的「梯子」按鈕（`/elev-ladder` 路由仍保留為相容）；第 4.3 節路由表與第 7.4 節說明改為兩層語意並標註 `/elev-ladder` 為相容路由。
 - 未變動：PS4 觸發、`elevatorStop()`、`updateElevator()` 等其他功能。
 - 編譯及測試結果：`arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32` 通過；Flash 1,168,541 / 1,310,720 bytes（約 89%），RAM 106,716 / 327,680 bytes（約 32%）。（含上述同步修正後複驗，`EXIT_CODE=0`）
+
+---
+
+### 13.10 2026-11-27 — 伺服馬達 C「左右移動」功能新增
+
+- 需求：新增「按左移到固定角度、按右移到固定角度」的左右移動控制，Web 與 PS4 皆可操作。
+- 實作方式：
+  - 新增 `servo_c.h` / `servo_c.cpp`，使用 `ESP32Servo`；**位置式**控制（到角後維持，不自動回中）。
+  - Web 新增 `/servo-c-left`、`/servo-c-right` 路由與頁面「左移」「右移」按鈕（`web.cpp`）。
+  - PS4 使用十字鍵 D-pad 左/右（`dpad() & DPAD_LEFT` / `DPAD_RIGHT`，邊緣觸發），呼叫 `servoMoveLeft(2)` / `servoMoveRight(2)`（`controller.cpp` 的 `handleServoCPS4()`，於 `updateController()` 中呼叫）。
+  - `.ino` 於 `setup()` 增加 `initServoC()`，開機停在左角度。
+- 修改的檔案：`config.h`、`servo_c.h`（新）、`servo_c.cpp`（新）、`controller.cpp`、`web.cpp`、`ESP32_DualMotor_Controller.ino`、`README.md`
+- 新增或修改的 GPIO：
+  - `SERVO_C_PIN = 13`（**未驗證**；未與現有 5/18/19/21/25/26/32/33 衝突）。
+- 新增的控制參數：
+  - `SERVO_C_LEFT_ANGLE = 0`、`SERVO_C_RIGHT_ANGLE = 180`（**未驗證**）。
+- 編譯及測試結果：
+  - `arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32` 成功，`EXIT_CODE=0`。
+  - Flash 1,169,605 / 1,310,720 bytes（約 89%）；RAM 106,812 / 327,680 bytes（約 32%）。
+  - 未做實機燒錄、Wi-Fi / PS4 / 馬達 / 伺服測試。
+- 安全性說明：
+  - 未變更既有車輪、電梯、伺服 A、門的控制語義與仲裁；伺服 C 僅寫入自己的 `Servo` 物件。
+  - 頁面新增內容為靜態按鈕，未新增動態顯示，故 `getHTML()` 快取 key 不需修改。
+- 尚未完成的事項：
+  - 伺服 C 腳位（13）、角度（0/180）實機驗證；D-pad 方向若與實際機械左右相反，需對調 `SERVO_C_LEFT_ANGLE`/`SERVO_C_RIGHT_ANGLE` 或按鍵映射。
+  - ESP32Servo 同時 attach 三顆伺服與 `analogWrite` 20kHz 通道的資源衝突實機確認。
 
 ---
 

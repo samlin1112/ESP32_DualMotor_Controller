@@ -5,6 +5,7 @@
 #include "elevator.h"
 #include "servo.h"
 #include "door.h"
+#include "servo_c.h"
 #include "web.h"
 
 static unsigned long lastWifiAttempt = 0;
@@ -29,6 +30,7 @@ void setup() {
   initElevator();
   initServo();
   initDoor();
+  initServoC();
 
   initController();
   connectWiFi();

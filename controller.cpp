@@ -5,6 +5,7 @@
 #include "elevator.h"
 #include "servo.h"
 #include "door.h"
+#include "servo_c.h"
 // ==================== PS4 ====================
 
 static ControllerPtr myController = nullptr;
@@ -286,12 +287,36 @@ static void handleDoorPS4() {
   previousCloseButton = currentCloseButton;
 }
 
+// 伺服馬達 C：D-pad 左/右移到固定角度（邊緣觸發）
+static void handleServoCPS4() {
+  if (!myController || !myController->isConnected()) return;
+
+  static bool previousLeftButton = false;
+  static bool previousRightButton = false;
+
+  // PS4 D-pad 左 = 移到左角度；D-pad 右 = 移到右角度
+  bool currentLeftButton  = (myController->dpad() & DPAD_LEFT)  != 0;
+  bool currentRightButton = (myController->dpad() & DPAD_RIGHT) != 0;
+
+  if (currentLeftButton && !previousLeftButton) {
+    servoMoveLeft(2); // 2 = PS4 來源
+  }
+
+  if (currentRightButton && !previousRightButton) {
+    servoMoveRight(2); // 2 = PS4 來源
+  }
+
+  previousLeftButton = currentLeftButton;
+  previousRightButton = currentRightButton;
+}
+
 void updateController() {
   BP32.update();
   handlePS4();
   handleElevatorPS4();
   handleServoPS4();
   handleDoorPS4();
+  handleServoCPS4();
   updateElevator();
   updateServo();
 }

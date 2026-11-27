@@ -4,6 +4,7 @@
 #include "elevator.h"
 #include "servo.h"
 #include "door.h"
+#include "servo_c.h"
 #include "web.h"
 
 static WebServer server(80);
@@ -140,6 +141,13 @@ value="%SPEED%" required>
 <p>
 <a href="/door-open"><button>開門</button></a>
 <a href="/door-close"><button>關門</button></a>
+</p>
+
+<h2>伺服馬達 C（左右移動）</h2>
+
+<p>
+<a href="/servo-c-left"><button class="turn">左移</button></a>
+<a href="/servo-c-right"><button class="turn">右移</button></a>
 </p>
 
 <script>
@@ -300,6 +308,16 @@ void setupWebServer() {
 
   server.on("/door-close", HTTP_GET, []() {
     doorClose(1); // 1 = Web 來源
+    sendHTML();
+  });
+
+  server.on("/servo-c-left", HTTP_GET, []() {
+    servoMoveLeft(1); // 1 = Web 來源
+    sendHTML();
+  });
+
+  server.on("/servo-c-right", HTTP_GET, []() {
+    servoMoveRight(1); // 1 = Web 來源
     sendHTML();
   });
 
