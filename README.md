@@ -115,7 +115,8 @@ ESP32_DualMotor_Controller/
 3. `setupWebServer()` 啟動 `WebServer server(80)` 並註冊 routes。
 4. `loop()` 每次呼叫 `handleWebClient()` → `server.handleClient()`。
 5. Wi-Fi 斷線時 `wifiMessagePrinted=false`，每 10 秒 `WiFi.reconnect()`。
-   - `connectWiFi()` 另設定 `WiFi.persistent(false)`（不寫 NVS）與 `WiFi.setSleep(false)`（關閉數據機睡眠，降低網頁控制延遲抖動）。
+   - `connectWiFi()` 另設定 `WiFi.persistent(false)`（不寫 NVS）與 `WiFi.setSleep(true)`（允許 WiFi modem sleep）。
+     - **必須保持 `setSleep(true)`**：Bluepad32 啟動 BT 後，ESP-IDF 規定 WiFi+BT 共存時不可關閉 modem sleep；設 `false` 會印 `wifi:Error! Should enable WiFi modem sleep when both WiFi and Bluetooth are enabled!!!!!!` 並 `abort()` → 開機無限重啟（2026-11-27 實機復現，見 13.12）。
    - Wi-Fi 連線狀態每 1 秒檢查一次（非每圈檢查）。
 
 ### 4.2 應用層協定
@@ -150,6 +151,7 @@ ESP32_DualMotor_Controller/
 | GET | `/door-close` | 關門（servo B → `SERVO_B_HOME_ANGLE`） |
 | GET | `/servo-c-left` | 伺服馬達 C 移到左側固定角度 |
 | GET | `/servo-c-right` | 伺服馬達 C 移到右側固定角度 |
+| GET | `/servo-c-test` | 伺服馬達 C 自我測試：90° → 左 → 右 → 90°（每步 1.5 秒，非阻塞） |
 
 ### 4.4 控制資料流（Web）
 
@@ -297,7 +299,7 @@ right = right * fixedSpeed / maxValue;
 ### 7.3 門（Servo B）
 
 - 已新增門控制（`door.h` / `door.cpp`），使用 servo 馬達 B。
-- 預設腳位 `SERVO_B_PIN=33`、關門角度 `SERVO_B_HOME_ANGLE=0`、開門角度 `SERVO_B_OPEN_ANGLE=90`（**未驗證**）。
+- 預設腳位 `SERVO_B_PIN=33`、關門角度 `SERVO_B_HOME_ANGLE=0`、開門角度 `SERVO_B_OPEN_ANGLE=120`（**未驗證**）。
 - Web 新增 `/door-open`、`/door-close` 與「開門」「關門」按鈕。
 - PS4 使用 Square (`x`) 或 R1 開門；Circle (`b`) 或 L1 關門（邊緣觸發），呼叫 `doorOpen(2)` / `doorClose(2)`。
 - 門控制只寫入 servo 角度，不影響 DC 馬達/elevator 行為。
@@ -322,10 +324,15 @@ right = right * fixedSpeed / maxValue;
 ### 7.5 伺服馬達 C（左右移動）
 
 - 已新增伺服馬達 C「左右移動」控制（`servo_c.h` / `servo_c.cpp`），使用 `ESP32Servo`。
-- 預設腳位 `SERVO_C_PIN=13`、左角度 `SERVO_C_LEFT_ANGLE=0`、右角度 `SERVO_C_RIGHT_ANGLE=180`（**未驗證**）。
+- 預設腳位 `SERVO_C_PIN=13`、pulse `SERVO_C_MIN_PULSE_US=1000` / `SERVO_C_MAX_PULSE_US=2000`、左角度 `SERVO_C_LEFT_ANGLE=0`、右角度 `SERVO_C_RIGHT_ANGLE=180`（**未驗證**）。
+  - 明確指定 1000~2000us 而非 ESP32Servo 預設 544~2400us：預設範圍會把舵盤推過機械終點造成堵轉（有聲音但不轉）。
+  - 角度 0/180 為目前設定值（曾改 30/150 避開終點，後調回）；若實機又出現堵轉嗡嗡聲，先縮小角度範圍。
 - 行為：**位置式**（非定時恢復）。按「左」移到左固定角度、按「右」移到右固定角度，到角後維持不動，直到下一次指令；開機初始化停在左角度。
 - 角度一律 `constrain` 到 `0..180`。
-- Web 路由：`/servo-c-left`、`/servo-c-right`，頁面新增「左移」「右移」按鈕。
+- Web 路由：`/servo-c-left`、`/servo-c-right`、`/servo-c-test`，頁面新增「左移」「右移」「左右測試」按鈕。
+- 自我測試（`servoCTest()` / `updateServoC()`）：依序 90° → 左 → 右 → 90°，每步停留 1500 ms 後自動結束；由 `updateController()` 每圈呼叫 `updateServoC()` 推進（非阻塞）。手動「左/右」指令會取消進行中的測試。
+  - 判讀方式：中位 90° 會動但左右不動 → 角度超出機構行程，需調整 `SERVO_C_LEFT_ANGLE`/`SERVO_C_RIGHT_ANGLE`；完全不動 → 訊號（GPIO13）或供電問題。
+- `initServoC()` 成功時印 `Servo C initialized (pin=13, pulse=1000..2000us, start angle=<左角度>)`；attach 失敗時印 `[Servo C] attach FAILED (pin=13)`，之後所有寫入都不會輸出 PWM。
 - PS4 使用十字鍵 D-pad 左/右（`myController->dpad() & DPAD_LEFT` / `DPAD_RIGHT`，邊緣觸發），呼叫 `servoMoveLeft(2)` / `servoMoveRight(2)`。
 - 來源碼：`servoCSource`（0=NONE, 1=WEB, 2=PS4）；狀態查詢 `getServoCSource()`、`getServoCAngle()`。
 - 與車輪馬達無關：不寫 DC 馬達/elevator 輸出，也不改變控制權仲裁。
@@ -362,6 +369,7 @@ right = right * fixedSpeed / maxValue;
 - [x] 伺服馬達 A 基礎控制（Web `/servo-a` + PS4 Cross，旋转 hold 後非阻塞恢復）。
 - [x] 電梯兩層 Web 目標移動（高樼 / 低樼）與停止；PS4 右搖桿手動上升/下降保留；虛擬位置自動停車（未硬體驗證）。
 - [x] 伺服馬達 C 左右移動：Web `/servo-c-left` `/servo-c-right` 與頁面「左移/右移」按鈕；PS4 D-pad 左/右邊緣觸發；移到固定角度後維持（未硬體驗證）。
+- [x] 伺服馬達 C 自我測試：Web `/servo-c-test` 與頁面「左右測試」按鈕，序列埠逐步印出角度，用於區分角度/訊號/供電故障。
 ---
 ## 9. 目前尚未完成的功能
 
@@ -407,9 +415,11 @@ constexpr unsigned long SERVO_A_HOLD_TIME_MS = 500;
 
 constexpr int SERVO_B_PIN = 33;
 constexpr int SERVO_B_HOME_ANGLE = 0;
-constexpr int SERVO_B_OPEN_ANGLE = 90;
+constexpr int SERVO_B_OPEN_ANGLE = 120;
 
 constexpr int SERVO_C_PIN = 13;
+constexpr int SERVO_C_MIN_PULSE_US = 1000;
+constexpr int SERVO_C_MAX_PULSE_US = 2000;
 constexpr int SERVO_C_LEFT_ANGLE = 0;
 constexpr int SERVO_C_RIGHT_ANGLE = 180;
 
@@ -463,6 +473,9 @@ const char* getControlModeName();
 void initServoC();
 void servoMoveLeft(int source = 0);   // 1 = Web, 2 = PS4
 void servoMoveRight(int source = 0);
+void servoCTest(int source = 0);      // 自我測試：90 → 左 → 右 → 90，每步 1500ms
+bool isServoCTesting();               // 測試是否執行中
+void updateServoC();                  // 由 updateController() 每圈呼叫，推進測試
 int getServoCSource();               // 0=NONE, 1=WEB, 2=PS4
 int getServoCAngle();                 // 0~180，開機預設為左側角度
 ```
@@ -672,7 +685,7 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
 - 新增或修改的 GPIO：
   - `SERVO_B_PIN = 33`（**未驗證**）。
 - 新增控制參數：
-  - `SERVO_B_HOME_ANGLE = 0`、`SERVO_B_OPEN_ANGLE = 90`（**未驗證**）。
+  - `SERVO_B_HOME_ANGLE = 0`、`SERVO_B_OPEN_ANGLE = 120`（**未驗證**）。
 - 編譯結果：
   - FQBN `esp32-bluepad32:esp32:esp32` 編譯成功（未做實機測試）。
 - 尚未完成的事項：
@@ -731,7 +744,7 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
 
 - 本次完成的功能：
   - 主迴圈移除 `delay(10)`，改為自由運轉：PS4／網頁／電梯事件處理延遲由 ~10ms 降至 1ms 以內；Wi-Fi 狀態檢查改為每 1 秒一次，減少每圈固定開銷。
-  - Wi-Fi：`connectWiFi()` 新增 `WiFi.setSleep(false)`（降低網頁控制延遲抖動）與 `WiFi.persistent(false)`（不寫 NVS，減少 flash 磨損）。
+  - Wi-Fi：`connectWiFi()` 新增 `WiFi.setSleep(false)`（降低網頁控制延遲抖動）與 `WiFi.persistent(false)`（不寫 NVS，減少 flash 磨損）。（`setSleep(false)` 已於 13.12 改回 `true`，見該節）
   - 搖桿死區線性重映射（`applyDeadZoneRemap`）：|value| ∈ [35, 511] → [0, 511]，消除越過死區時的速度突跳（原本直接跳到約 35 PWM），小幅操作低速解析度更細；PS4 左搖桿（車輪）與右搖桿（電梯速度）皆適用。
   - WEB 接管判定改用原始軸值與 `webBaseX/webBaseY` 比較（`TAKEOVER_THRESHOLD=45` 語意不變：自網頁指令時的停駐位置位移達 45 即接管），避免重映射後接管閾值失真。
   - 電梯 PS4 虛擬位置積分改為殘差累積（`elevManualAcc`）：高頻迴圈下 `elapsed` 常為 0，原作法每輪直接整除會把低速位移截斷成 0（位置停滯、軟限位失準）；並將 `elevatorSetUp/Down` 改為僅在方向/來源切換時重置積分基準，持續同向運轉時連續積分。
@@ -794,6 +807,53 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
 - 尚未完成的事項：
   - 伺服 C 腳位（13）、角度（0/180）實機驗證；D-pad 方向若與實際機械左右相反，需對調 `SERVO_C_LEFT_ANGLE`/`SERVO_C_RIGHT_ANGLE` 或按鍵映射。
   - ESP32Servo 同時 attach 三顆伺服與 `analogWrite` 20kHz 通道的資源衝突實機確認。
+
+---
+
+### 13.11 2026-11-27 — 伺服馬達 C「有聲音但不轉」除錯 pass（新增自我測試與診斷輸出）
+
+- 症狀：按左/右時序列埠有印 `Servo C moved LEFT/RIGHT`，伺服有聲音但不轉；接線依 `config.h`，外接 5V 且負極已接 ESP32 GND；同板的門（Servo B, GPIO33）正常。
+- 靜態檢查結果（未變更既有行為）：
+  - 工具鏈為 `esp32-bluepad32:esp32:esp32`（platform 4.1.0 / `ESP_ARDUINO_VERSION` **2.x** LEDC API：`ledcSetup` + `ledcAttachPin`），`ESP32Servo` 3.2.1 會走 2.x 分支，`motor.cpp` 的單參數 `analogWriteResolution(8)` / `analogWriteFrequency(20000)` 在此 core 合法。
+  - LEDC 通道分配：`analogWrite` 由高往低分配，6 個 DC 腳位（5/18/19/21 + 電梯 25/26）佔通道 15~10（group 1，timer 3/3/2/2/1/1，20kHz）；`ESP32Servo` 由低分配 → Servo A=通道 0、B=通道 1（group 0 timer 0）、**C=通道 8（group 1 timer 0，50Hz/16-bit）**。
+  - 即三者共用資源不衝突、50Hz 設定不同 timer；`LEDC_CHANNELS = 8<<1 = 16`，通道 8 有效。故韌體端 GPIO13 應輸出 50Hz，故障點在訊號線/機構行程/供電能力。
+- 修改的檔案：`servo_c.h`、`servo_c.cpp`、`controller.cpp`、`web.cpp`、`README.md`
+- 新增內容：
+  - `initServoC()` 成功印 `Servo C initialized (pin=..., pulse=...us, start angle=...)`，失敗另印 `[Servo C] attach FAILED`。
+  - `servoCTest(source)` / `isServoCTesting()` / `updateServoC()`：非阻塞序列 90° → 左 → 右 → 90°，每步 1500 ms；`updateController()` 每圈呼叫 `updateServoC()`。
+  - 手動 `servoMoveLeft/Right` 會取消進行中的自我測試。
+  - Web 新增 `/servo-c-test` 路由與頁面「左右測試」按鈕（靜態按鈕，`getHTML()` 快取 key 不變）。
+- 判讀對照：
+  - 測試中 90° 會動、左右不動且有嗡嗡聲 → 角度超出機構行程，調 `SERVO_C_LEFT_ANGLE`/`SERVO_C_RIGHT_ANGLE`。
+  - 全程不動 → 查 GPIO13 訊號線、5V 電源是否在負載下掉壓（量伺服端電壓）、機構是否卡死。
+- 編譯及測試結果：
+  - `arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32` 成功，`EXIT_CODE=0`。
+  - Flash 1,170,489 / 1,310,720 bytes（約 89%）；RAM 106,820 / 327,680 bytes（約 32%）。
+  - 未做實機燒錄與伺服實機測試（需實機驗證自我測試序列）。
+
+---
+
+### 13.12 2026-11-27 — 修復開機無限重啟（WiFi+BT 共存 abort）與伺服 C pulse 範圍
+
+- 症狀：燒錄後開機無限重啟。序列埠完整輸出：
+  ```
+  Servo C initialized (pin=13, pulse=1000..2000us, start angle=30).
+  Waiting for PS4 controller...
+  E (1766) wifi:Error! Should enable WiFi modem sleep when both WiFi and Bluetooth are enabled!!!!!!
+  abort() was called at PC 0x40174118 on core 0
+  Backtrace: 0x40083829:0x3ffe66d0 ... （ELF file SHA256: 884ae4f7c4df692e）
+  Rebooting...
+  ```
+- 根因：`connectWiFi()` 的 `WiFi.setSleep(false)`（關閉 modem sleep）。Bluepad32 已啟動 BT，ESP-IDF 規定 WiFi+BT 共存時必須允許 modem sleep，否則 `esp_wifi` 直接 `abort()`。與伺服馬達邏輯無關（崩潰點在 `ppTask` / wifi 路徑）。
+- 修正：`WiFi.setSleep(true)`（`ESP32_DualMotor_Controller.ino`），保留 `WiFi.persistent(false)` 與 `WiFi.setAutoReconnect(true)`。代價：Wi-Fi 閒置依 DTIM 省電，網頁延遲略增。
+- 同時調整（伺服 C「有聲音但不轉」的軟體面原因）：
+  - `config.h` 新增 `SERVO_C_MIN_PULSE_US=1000` / `SERVO_C_MAX_PULSE_US=2000`，`initServoC()` 改用 `attach(pin, min, max)` 明確指定 pulse；不再使用 ESP32Servo 預設 544~2400us（會把舵盤推過機械終點造成堵轉）。
+  - `SERVO_C_LEFT_ANGLE` / `SERVO_C_RIGHT_ANGLE` 一度改為 30/150 避開機械終點，後調回 0/180（目前值，**未驗證**，依實機行程調整）。
+- 修改的檔案：`ESP32_DualMotor_Controller.ino`、`config.h`、`servo_c.cpp`、`README.md`
+- 編譯及測試結果：
+  - `arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 -p COM5 --upload` 成功，`EXIT_CODE=0`，`Hash of data verified`（Flash 1,175,177 bytes 約 89%）。
+  - **實機驗證通過**：重設後連續擷取 20 秒，輸出 `System ready.` → `Wi-Fi Connected!` → `ESP32 IP: 10.62.28.17`，無 abort、無重啟循環。
+  - 伺服 C 的左右實機動作仍待使用者測試（自我測試序列 / 「左右測試」按鈕）。
 
 ---
 

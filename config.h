@@ -36,7 +36,7 @@ constexpr int ELEVATOR_SPEED = 255;           // PWM 0~255，待驗證
 constexpr unsigned long ELEVATOR_RUN_TIME_MS = 2000; // Web 由地板升到塔頂的總運轉時間，待驗證
 // Web 兩層高度（低樼=0ms；高樼=RUN_TIME）
 
-// ==================== 伺服馬達 A ====================
+// ==================== 伺服馬達 A(掃把) ====================
 // 注意：以下 GPIO 與角度/時間皆為預設值，尚未硬體驗證，請依實際接線修改。
 constexpr int SERVO_A_PIN = 32;                    // ESP32Servo 建議使用的 PWM 腳位
 constexpr int SERVO_A_HOME_ANGLE = 0;             // 復原位置
@@ -47,11 +47,15 @@ constexpr unsigned long SERVO_A_HOLD_TIME_MS = 500; // 旋轉後維持時間，�
 // 注意：以下 GPIO 與角度皆為預設值，尚未硬體驗證，請依實際接線修改
 constexpr int SERVO_B_PIN = 33;                    // ESP32Servo 建議使用的 PWM 腳位
 constexpr int SERVO_B_HOME_ANGLE = 0;             // 關門（原位）
-constexpr int SERVO_B_OPEN_ANGLE = 90;           // 開門旋轉角度
+constexpr int SERVO_B_OPEN_ANGLE = 120;           // 開門旋轉角度
 
 // ==================== 伺服馬達 C（左右移動，待硬體驗證） ====================
 // 按「左」移到 SERVO_C_LEFT_ANGLE、按「右」移到 SERVO_C_RIGHT_ANGLE，到角後維持不動。
 // 注意：以下 GPIO 與角度皆為預設值，尚未硬體驗證，請依實際接線修改
 constexpr int SERVO_C_PIN = 13;                    // ESP32Servo PWM 腳位（未與既有腳位衝突的預設值）
-constexpr int SERVO_C_LEFT_ANGLE = 0;             // 「左」固定角度
-constexpr int SERVO_C_RIGHT_ANGLE = 180;           // 「右」固定角度
+// ESP32Servo 預設 pulse 為 544~2400us，比標準伺服的 1000~2000us 更容易把舵盤推過機械終點，
+// 造成「有聲音但不轉」的堵轉。此處明確指定 1000~2000us。
+constexpr int SERVO_C_MIN_PULSE_US = 1000;         // 0 度對應的 pulse 寬度（us）
+constexpr int SERVO_C_MAX_PULSE_US = 2000;         // 180 度對應的 pulse 寬度（us）
+constexpr int SERVO_C_LEFT_ANGLE = 0;             // 「左」固定角度（避開機械終點，實機驗證後可調）
+constexpr int SERVO_C_RIGHT_ANGLE = 180;           // 「右」固定角度（避開機械終點，實機驗證後可調）

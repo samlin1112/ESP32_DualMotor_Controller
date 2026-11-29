@@ -15,7 +15,12 @@ static bool wifiMessagePrinted = false;
 void connectWiFi() {
   WiFi.persistent(false);   // 連線資訊不寫入 NVS，減少 flash 磨損與重連延遲
   WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);     // 關閉數據機睡眠：降低網頁控制的延遲與抖動
+  // 必須允許 WiFi modem sleep：Bluepad32 已啟動 BT，ESP-IDF 規定 WiFi+BT 共存時
+  // 不可設 WIFI_PS_NONE，否則 esp_wifi 直接印
+  // "Should enable WiFi modem sleep when both WiFi and Bluetooth are enabled"
+  // 並 abort() → 開機無限重啟（實機已復現）。
+  // 代價：Wi-Fi 閒置時依 DTIM 進省電，網頁延遲略增，但這是 BT 共存的必要條件。
+  WiFi.setSleep(true);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   Serial.println("Connecting Wi-Fi...");

@@ -148,6 +148,7 @@ value="%SPEED%" required>
 <p>
 <a href="/servo-c-left"><button class="turn">左移</button></a>
 <a href="/servo-c-right"><button class="turn">右移</button></a>
+<a href="/servo-c-test"><button>左右測試</button></a>
 </p>
 
 <script>
@@ -318,6 +319,11 @@ void setupWebServer() {
 
   server.on("/servo-c-right", HTTP_GET, []() {
     servoMoveRight(1); // 1 = Web 來源
+    sendHTML();
+  });
+
+  server.on("/servo-c-test", HTTP_GET, []() {
+    servoCTest(1); // 1 = Web 來源（自我測試：90° → 左 → 右 → 90°）
     sendHTML();
   });
 

@@ -319,6 +319,7 @@ void updateController() {
   handleServoCPS4();
   updateElevator();
   updateServo();
+  updateServoC();
 }
 
 // ==================== 狀態查詢（供網頁顯示） ====================
