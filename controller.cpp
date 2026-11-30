@@ -236,6 +236,7 @@ static void handleElevatorPS4() {
 
   // Web 自動電梯運轉中，手動右搖桿優先 takeover（先停止再切換）
   if (getElevatorSource() == 1) {
+    Serial.println("[ELEV] PS4 右搖桿接管 → 中止 Web 自動運轉");
     elevatorStop();
   }
 

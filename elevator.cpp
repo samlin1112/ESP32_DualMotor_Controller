@@ -38,7 +38,24 @@ static long elevManualAcc = 0;   // 殘差累積器（單位：ms×PWM），避�
 static int elevManualSign = 0;
 static int elevManualSpeedMag = 0;
 
+// ==================== Serial 診斷輸出 ====================
+// 只在「輸出值改變」時列印，避免主迴圈自由運轉時刷屏。
+// 停機（PWM=0）一律立刻記錄；其餘變化最多每 150ms 記錄一次，
+// 若因節流未記錄，elevLoggedSpeed 不更新，下一圈會再嘗試補印。
+
+static int elevLoggedSpeed = -1000;      // 上一次已記錄的輸出（-1000 = 從未記錄）
+static unsigned long elevLogMs = 0;      // 上一次列印時間
+
 static void setElevatorMotor(int speed) {
+  if (speed != elevLoggedSpeed) {
+    unsigned long now = millis();
+    if (speed == 0 || now - elevLogMs >= 150) {
+      elevLogMs = now;
+      elevLoggedSpeed = speed;
+      Serial.printf("[ELEV] 馬達輸出 PWM=%d（GPIO%d / GPIO%d）\n",
+                    speed, ELEVATOR_IN1, ELEVATOR_IN2);
+    }
+  }
   setMotor(ELEVATOR_IN1, ELEVATOR_IN2, speed);
 }
 
@@ -47,7 +64,6 @@ static void setElevatorMotor(int speed) {
 void initElevator() {
   // 與車輪馬達相同的 PWM 初始化（含頻率、開機先輸出 0%）
   initDcMotorPins(ELEVATOR_IN1, ELEVATOR_IN2);
-  setElevatorMotor(0);
 
   elevState = ELEV_STOP;
   elevSource = ELEV_SOURCE_NONE;
@@ -63,7 +79,12 @@ void initElevator() {
   elevManualSign = 0;
   elevManualSpeedMag = 0;
 
-  Serial.println("Elevator initialized.");
+  elevLoggedSpeed = -1000;   // 強制第一筆輸出一定會列印（開機自檢）
+  elevLogMs = 0;
+
+  Serial.printf("[ELEV] Elevator initialized. GPIO%d/GPIO%d, PWM=%d, RUN_TIME=%lums\n",
+                ELEVATOR_IN1, ELEVATOR_IN2, ELEVATOR_SPEED, ELEVATOR_RUN_TIME_MS);
+  setElevatorMotor(0);
 }
 
 // ==================== 虛擬位置更新 ====================
@@ -151,7 +172,15 @@ static void beginMoveToPosition(long targetPos) {
   if (targetPos > (long)ELEVATOR_RUN_TIME_MS) targetPos = (long)ELEVATOR_RUN_TIME_MS;
 
   long diff = targetPos - elevPosMs;
+
+  Serial.printf("[ELEV] Web 指令：目標=%ldms 目前=%ldms 差=%ldms\n",
+                targetPos, elevPosMs, diff);
+
   if (elevAbs(diff) < 25) {
+    // 到位判定：差距 <25ms 視為已到位，不輸出 PWM。
+    // 注意開機時虛擬位置一律重置為 0（地板），
+    // 若電梯實體停在塔頂，按「地板」會走這條路 → 馬達完全不動。
+    Serial.printf("[ELEV] 差距 %ldms < 25ms → 判定已到位，不啟動馬達（虛擬位置可能與實體不同步）\n", diff);
     setElevatorMotor(0);
     elevState = ELEV_STOP;
     elevSource = ELEV_SOURCE_NONE;
@@ -177,6 +206,9 @@ static void beginMoveToPosition(long targetPos) {
   elevMoveStartMs = now;
   unsigned long dur = (unsigned long)elevAbs(diff);
   elevEndTime = now + dur;
+
+  Serial.printf("[ELEV] 啟動 %s → %ldms，約 %lums 後自動停止\n",
+                (diff > 0) ? "上升" : "下降", targetPos, dur);
 
   if (diff > 0) {
     setElevatorMotor(ELEVATOR_SPEED);
@@ -231,10 +263,18 @@ void elevatorDownWeb() {
 
 // ==================== PS4 觸發 ====================
 
+// 軟限位警告去重：同一個方向撞限位只印一次，離開後才允許再印
+static bool elevLimitWarnedUp = false;
+static bool elevLimitWarnedDown = false;
+
 void elevatorSetUp(int speed) {
   updateElevPosition();
 
   if (elevPosMs >= (long)ELEVATOR_RUN_TIME_MS) {
+    if (!elevLimitWarnedUp) {
+      elevLimitWarnedUp = true;
+      Serial.println("[ELEV] 虛擬位置已達塔頂（2000ms）→ 忽略上升指令，馬達不輸出");
+    }
     elevPosMs = (long)ELEVATOR_RUN_TIME_MS;
     setElevatorMotor(0);
     elevState = ELEV_STOP;
@@ -244,6 +284,7 @@ void elevatorSetUp(int speed) {
     elevManualAcc = 0;
     return;
   }
+  elevLimitWarnedUp = false;
 
   int mag = constrain(speed, 0, MOTOR_PWM_MAX);
   if (mag < 1) mag = 1;
@@ -255,6 +296,7 @@ void elevatorSetUp(int speed) {
     setElevatorMotor(0);
     elevManualStartMs = millis();
     elevManualAcc = 0;
+    Serial.printf("[ELEV] PS4 啟動上升（PWM=%d），目前虛擬位置=%ldms\n", mag, elevPosMs);
   }
 
   elevState = ELEV_UP;
@@ -272,6 +314,10 @@ void elevatorSetDown(int speed) {
   updateElevPosition();
 
   if (elevPosMs <= 0) {
+    if (!elevLimitWarnedDown) {
+      elevLimitWarnedDown = true;
+      Serial.println("[ELEV] 虛擬位置已達地板（0ms）→ 忽略下降指令，馬達不輸出");
+    }
     elevPosMs = 0;
     setElevatorMotor(0);
     elevState = ELEV_STOP;
@@ -281,6 +327,7 @@ void elevatorSetDown(int speed) {
     elevManualAcc = 0;
     return;
   }
+  elevLimitWarnedDown = false;
 
   int mag = constrain(speed, 0, MOTOR_PWM_MAX);
   if (mag < 1) mag = 1;
@@ -291,6 +338,7 @@ void elevatorSetDown(int speed) {
     setElevatorMotor(0);
     elevManualStartMs = millis();
     elevManualAcc = 0;
+    Serial.printf("[ELEV] PS4 啟動下降（PWM=%d），目前虛擬位置=%ldms\n", mag, elevPosMs);
   }
 
   elevState = ELEV_DOWN;
@@ -308,6 +356,13 @@ void elevatorSetDown(int speed) {
 
 void elevatorStop() {
   updateElevPosition();
+
+  // 只在「原本有在動」時列印，避免重複停止指令造成噪音
+  if (elevState != ELEV_STOP) {
+    Serial.printf("[ELEV] 停止（原狀態=%s，來源=%d），虛擬位置=%ldms\n",
+                  (elevState == ELEV_UP) ? "上升" : "下降",
+                  (int)elevSource, elevPosMs);
+  }
 
   setElevatorMotor(0);
 
@@ -332,6 +387,8 @@ void updateElevator() {
   if (elevSource == ELEV_SOURCE_PS4 && elevState != ELEV_STOP) {
     if ((elevState == ELEV_UP && elevPosMs >= (long)ELEVATOR_RUN_TIME_MS) ||
         (elevState == ELEV_DOWN && elevPosMs <= 0)) {
+      Serial.printf("[ELEV] PS4 撞到軟限位（%s）→ 自動停止\n",
+                    (elevState == ELEV_UP) ? "塔頂" : "地板");
       elevPosMs = (elevState == ELEV_UP) ? (long)ELEVATOR_RUN_TIME_MS : 0L;
       setElevatorMotor(0);
       elevState = ELEV_STOP;
@@ -350,6 +407,7 @@ void updateElevator() {
       elevState != ELEV_STOP) {
     if ((long)(millis() - elevEndTime) >= 0) {
       elevPosMs = elevTargetPosMs;
+      Serial.printf("[ELEV] 抵達目標 %ldms，自動停止\n", elevPosMs);
       elevatorStop();
     }
   }

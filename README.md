@@ -318,6 +318,8 @@ right = right * fixedSpeed / maxValue;
   `/elev-ladder` 保留為相容舊路由（行為同 `/elev-top`），舊路由 `/elev-up`、`/elev-down` 仍保留為相容層級移動。
 - Web 頁面電梯按鈕只有兩個層：「塔頂」「地板」，另加「停止」（原「梯子」按鈕已移除）。
 - `ELEVATOR_SPEED = 255`（PWM）為 Web 移動基準速度；位置為時間估計，無編碼器/PID。
+- **開機時虛擬位置一律視為地板（0ms）**：若電梯實體不在地板，Web 目標指令可能因 `|diff| < 25ms` 到位判定而完全不輸出 PWM（會印 `判定已到位`）；電梯實體位置與虛擬位置無同步機制。
+- **Serial 診斷**：`elevator.cpp` 會在狀態改變時印 `[ELEV]` 前綴訊息（初始化、Web 指令目標與差距、啟動/停止、撞軟限位、PS4 接管、馬達 PWM 輸出值），用於區分「指令未到」／「到位判定未啟動」／「GPIO 無輸出」三類問題；僅狀態改變時列印，不影響主迴圈反應速度。
 - PS4 右搖桿仍可手動上升/下降，回死區或撞到軟限位停止。
 - Web 目標移動、停止優先於自動停車；PS4 與 Web 透過 `elevatorSource`（0=NONE, 1=WEB, 2=PS4）仲裁，避免覆蓋。
 
@@ -484,6 +486,7 @@ int getServoCAngle();                 // 0~180，開機預設為左側角度
 ## 11. 已知問題及注意事項
 
 - 「定速」為固定 PWM，不是 RPM 定速；要維持實際轉速需要編碼器與 PID。
+- 電梯無實體位置回饋：開機虛擬位置假設在地板（0ms），與實體可能不同步，會造成「按了卻不動」（見 7.4 與 13.13）。
 - 停止為 coast，不是 brake。
 - Web 使用 GET route，重新整理會重送指令。
 - Web 無認證，同網段可控制。
@@ -854,6 +857,40 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
   - `arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 -p COM5 --upload` 成功，`EXIT_CODE=0`，`Hash of data verified`（Flash 1,175,177 bytes 約 89%）。
   - **實機驗證通過**：重設後連續擷取 20 秒，輸出 `System ready.` → `Wi-Fi Connected!` → `ESP32 IP: 10.62.28.17`，無 abort、無重啟循環。
   - 伺服 C 的左右實機動作仍待使用者測試（自我測試序列 / 「左右測試」按鈕）。
+
+---
+
+### 13.13 2026-11-29 — 電梯「完全不動」除錯 pass（新增 Serial 診斷輸出）
+
+- 症狀：按網頁「塔頂/地板」與 PS4 右搖桿，電梯馬達**完全沒反應且無聲**；同一塊板的車輪馬達、門、伺服 A/C 皆正常；測試時 PS4 未連線（故 `handleElevatorPS4()` 提前 return，不干擾 Web 指令）。
+- 靜態檢查（未變更任何控制邏輯）：
+  - 命令鏈路完整：`/elev-top` → `elevatorTopWeb()` → `beginMoveToPosition(2000)` → `setElevatorMotor(255)` → `setMotor(25,26,255)` → `analogWrite(25,255)/analogWrite(26,0)`；`updateElevator()` 有在 `loop()` → `updateController()` 中被呼叫。
+  - 讀取工具鏈 `cores/esp32/esp32-hal-ledc.c`（esp32-bluepad32 4.1.0）確認：`analogWrite` 由高往低分配通道，6 個 DC 腳位（5/18/19/21 + 電梯 25/26）佔通道 15~10，`ledcSetup` 參數為 20kHz/8-bit；**通道未耗盡、與 ESP32Servo 無 timer 衝突**（伺服 C 走 group1 timer0，電梯走 group1 timer1）。
+  - 因此「firmware 有輸出但馬達無聲」的嫌疑集中在：電梯驅動板不在 GPIO25/26（`config.h` 標註未驗證）、驅動板未供電/未共地/EN-STBY 未接。
+  - 另發現一個**軟體面的假性不動**：`beginMoveToPosition()` 的 `|diff| < 25ms` 到位判定，而**開機時虛擬位置一律重置為 0（地板）**；若電梯實體停在塔頂，按「地板」會直接走「判定已到位」分支，不輸出任何 PWM。
+- 修改的檔案：`elevator.cpp`、`controller.cpp`、`README.md`
+- 新增 Serial 輸出（**僅在狀態改變時列印**，不破壞主迴圈自由運轉）：
+  - `setElevatorMotor()`：輸出值改變時印 `[ELEV] 馬達輸出 PWM=n（GPIO25 / GPIO26）`；PWM=0 必印，其他變化節流 150ms，節流時不更新 `elevLoggedSpeed` 以便下一圈補印。
+  - `initElevator()`：印腳位/PWM/`RUN_TIME` 與首筆輸出（開機自檢）。
+  - `beginMoveToPosition()`：印 `Web 指令：目標/目前/差`、`啟動 上升|下降 → 目標ms，約 Nms 後自動停止`；以及關鍵的 `差距 Nms < 25ms → 判定已到位，不啟動馬達`。
+  - `elevatorSetUp/Down()`：印 `PS4 啟動上升/下降（PWM=n），目前虛擬位置=nms`；撞軟限位時印 `虛擬位置已達塔頂/地板 → 忽略指令`（以 `elevLimitWarnedUp/Down` 去重，只印一次）。
+  - `updateElevator()`：印 `抵達目標 Nms，自動停止`、`PS4 撞到軟限位 → 自動停止`。
+  - `elevatorStop()`：僅在原狀態非 `ELEV_STOP` 時印 `停止（原狀態、來源、虛擬位置）`。
+  - `controller.cpp` `handleElevatorPS4()`：Web 自動運轉被右搖桿 takeover 時印 `[ELEV] PS4 右搖桿接管 → 中止 Web 自動運轉`。
+- 新增/修改的 GPIO、控制參數：無（**不改變任何控制語義、限位、停止條件與仲裁**，僅加 log）。
+- 編譯及測試結果：
+  - `arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32` 成功，`EXIT_CODE=0`。
+  - Flash 1,176,425 / 1,310,720 bytes（約 89%）；RAM 106,852 / 327,680 bytes（約 32%）。
+  - 未做實機測試（需使用者依序列埠輸出判讀）。
+- 判讀方式（下一次實機測試）：
+  1. 按「塔頂」**完全沒有任何 `[ELEV]` 輸出** → HTTP 請求未到 handler（網路/頁面問題），與馬達無關。
+  2. 有 `[ELEV] Web 指令... 啟動上升` 與 `馬達輸出 PWM=255`，但馬達無聲 → **GPIO25/26 沒有訊號抵達驅動板**：查接線腳位（`config.h` 預設值未驗證）、驅動板供電、ESP32 與驅動板是否共地、EN/STBY。
+  3. 出現 `差距 0ms < 25ms → 判定已到位` → 不是故障，是開機虛擬位置（=地板）與實體位置不同步；按另一層或重設後再測。
+  4. 出現 `虛擬位置已達塔頂/地板 → 忽略指令` → 軟限位已到，先按反方向。
+- 尚未完成的事項：
+  - 依上述判讀結果確認是接線/供電問題還是到位判定問題。
+  - 電梯實體位置目前**沒有回饋**（無編碼器/限位開關），開機只能假設在地板；若需實體同步，需新增限位開關或「重新校正位置」指令。
+  - 其餘同第 9 節。
 
 ---
 
