@@ -68,6 +68,11 @@ button {
   cursor: pointer;
 }
 button:active { opacity: 0.6; }
+button.hold {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
 .turn { background: #2196F3; }
 .stop { background: #e53935; }
 .speed-btn {
@@ -112,15 +117,15 @@ value="%SPEED%" required>
 
 <h2>方向控制</h2>
 
-<p><a href="/forward"><button>前進</button></a></p>
+<p><button class="hold" data-cmd="/forward">前進</button></p>
 
 <p>
-<a href="/left"><button class="turn">左轉</button></a>
+<button class="hold turn" data-cmd="/left">左轉</button>
 <a href="/stop"><button class="stop">停止</button></a>
-<a href="/right"><button class="turn">右轉</button></a>
+<button class="hold turn" data-cmd="/right">右轉</button>
 </p>
 
-<p><a href="/backward"><button>後退</button></a></p>
+<p><button class="hold" data-cmd="/backward">後退</button></p>
 
 <h2>電梯控制</h2>
 
@@ -168,6 +173,28 @@ function updateStatus(html) {
 function sendFetch(url) {
   fetch(url).then(function(r){ return r.text(); }).then(updateStatus).catch(function(){});
 }
+// 方向鍵：按住持續運轉，放開（或中斷）立即停止
+var heldCmd = null;
+function releaseHold() {
+  if (heldCmd === null) return;
+  heldCmd = null;
+  sendFetch('/stop');
+}
+document.addEventListener('pointerdown', function(e) {
+  var b = e.target.closest('button.hold');
+  if (!b) return;
+  e.preventDefault();
+  var cmd = b.getAttribute('data-cmd');
+  if (heldCmd === cmd) return;
+  heldCmd = cmd;
+  sendFetch(cmd);
+});
+document.addEventListener('pointerup', releaseHold);
+document.addEventListener('pointercancel', releaseHold);
+window.addEventListener('blur', releaseHold);
+document.addEventListener('visibilitychange', function() {
+  if (document.hidden) releaseHold();
+});
 document.addEventListener('click', function(e) {
   var a = e.target.closest('a');
   if (a && a.getAttribute('href')) {
