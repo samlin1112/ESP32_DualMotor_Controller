@@ -32,9 +32,8 @@ constexpr unsigned int MOTOR_PWM_FREQUENCY_HZ = 20000;
 // 以下 GPIO 為預設值，請依實際接線修改
 constexpr int ELEVATOR_IN1 = 25;
 constexpr int ELEVATOR_IN2 = 26;
-constexpr int ELEVATOR_SPEED = 255;           // PWM 0~255，待驗證
-constexpr unsigned long ELEVATOR_RUN_TIME_MS = 10000; // Web 由地板升到塔頂的總運轉時間，待驗證
-// Web 兩層高度（低樼=0ms；高樼=RUN_TIME）
+constexpr int ELEVATOR_SPEED = 255;           // Web 按住升降的 PWM 0~255，待驗證
+// 電梯為直接控制：按住即運轉、放開即停，不設虛擬位置或軟限位。
 
 // ==================== 伺服馬達 A(掃把) ====================
 // 注意：以下 GPIO 與角度/時間皆為預設值，尚未硬體驗證，請依實際接線修改。

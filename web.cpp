@@ -128,10 +128,11 @@ value="%SPEED%" required>
 <p><button class="hold" data-cmd="/backward">後退</button></p>
 
 <h2>電梯控制</h2>
+<p style="font-size:14px;color:#555;">按住「塔頂／地板」持續運轉，放開即停止</p>
 
 <p>
-<a href="/elev-top"><button>塔頂</button></a>
-<a href="/elev-floor"><button>地板</button></a>
+<button class="hold" data-cmd="/elev-top-hold" data-release="/elev-stop">塔頂</button>
+<button class="hold" data-cmd="/elev-floor-hold" data-release="/elev-stop">地板</button>
 <a href="/elev-stop"><button class="stop">停止</button></a>
 </p>
 
@@ -174,12 +175,17 @@ function updateStatus(html) {
 function sendFetch(url) {
   fetch(url).then(function(r){ return r.text(); }).then(updateStatus).catch(function(){});
 }
-// 方向鍵：按住持續運轉，放開（或中斷）立即停止
+// 方向鍵／電梯：按住持續運轉，放開（或中斷）立即停止。
+// 預設放開送 /stop（停車輪）；電梯按鈕用 data-release="/elev-stop" 只停電梯，
+// 避免放開電梯時誤停 PS4 正在控制的車輪。
 var heldCmd = null;
+var heldRelease = '/stop';
 function releaseHold() {
   if (heldCmd === null) return;
+  var release = heldRelease;
   heldCmd = null;
-  sendFetch('/stop');
+  heldRelease = '/stop';
+  sendFetch(release);
 }
 document.addEventListener('pointerdown', function(e) {
   var b = e.target.closest('button.hold');
@@ -188,6 +194,7 @@ document.addEventListener('pointerdown', function(e) {
   var cmd = b.getAttribute('data-cmd');
   if (heldCmd === cmd) return;
   heldCmd = cmd;
+  heldRelease = b.getAttribute('data-release') || '/stop';
   sendFetch(cmd);
 });
 document.addEventListener('pointerup', releaseHold);
@@ -293,30 +300,16 @@ void setupWebServer() {
     sendHTML();
   });
 
-  server.on("/elev-top", HTTP_GET, []() {
-    elevatorTopWeb();
+  // 電梯按住持續：與車輪的 hold 按鈕共用同一套 pointerdown / pointerup 機制。
+  // pointerdown 送出一次指令讓馬達持續運轉；放開時通用的 releaseHold() 會送
+  // /stop，其中的 elevatorStop() 負責停止電梯（同車輪放開即停）。
+  server.on("/elev-top-hold", HTTP_GET, []() {
+    elevatorWebHoldUp();
     sendHTML();
   });
 
-  // 相容舊路由：兩層版已無中層，等同 /elev-top（頁面不再顯示此按鈕）
-  server.on("/elev-ladder", HTTP_GET, []() {
-    elevatorLadderWeb();
-    sendHTML();
-  });
-
-  server.on("/elev-floor", HTTP_GET, []() {
-    elevatorFloorWeb();
-    sendHTML();
-  });
-
-  // 相容舊路徑
-  server.on("/elev-up", HTTP_GET, []() {
-    elevatorUpWeb();
-    sendHTML();
-  });
-
-  server.on("/elev-down", HTTP_GET, []() {
-    elevatorDownWeb();
+  server.on("/elev-floor-hold", HTTP_GET, []() {
+    elevatorWebHoldDown();
     sendHTML();
   });
 
