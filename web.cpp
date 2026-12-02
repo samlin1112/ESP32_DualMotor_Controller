@@ -136,10 +136,15 @@ value="%SPEED%" required>
 <a href="/elev-stop"><button class="stop">停止</button></a>
 </p>
 
-<h2>伺服馬達 A</h2>
+<h2>伺服馬達 A（掃把）</h2>
 
 <p>
 <a href="/servo-a"><button>旋轉 A</button></a>
+<a href="/servo-a-90"><button class="turn">強制 90°</button></a>
+</p>
+<p style="font-size:14px;color:#555;">
+旋轉 A：0° → 130° → 0°（每段 500ms，結束停在 0°）；
+強制 90°：移到 90° 後固定，直到再按旋轉。
 </p>
 
 <h2>門（伺服馬達 B）</h2>
@@ -319,7 +324,12 @@ void setupWebServer() {
   });
 
   server.on("/servo-a", HTTP_GET, []() {
-    triggerServoA(1); // 1 = Web 來源
+    triggerServoA(1); // 1 = Web 來源（旋轉序列 0° → 130° → 0°）
+    sendHTML();
+  });
+
+  server.on("/servo-a-90", HTTP_GET, []() {
+    forceServoA90(1); // 1 = Web 來源（移到 90° 並固定）
     sendHTML();
   });
 

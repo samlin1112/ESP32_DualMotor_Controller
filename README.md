@@ -18,7 +18,7 @@
   - 支援網頁定速（fixed speed，0~255 PWM）與方向控制。
   - 網頁控制與 PS4 控制權仲裁，避免 PS4 小幅抖動覆蓋網頁指令。
 - 目前 **沒有** 編碼器、PID、RPM 閉迴路速度控制；所謂「定速」為固定 PWM。
-- 已新增伺服馬達 A 基礎控制（Web 觸發 + PS4 Cross 鈕觸發），採用 ESP32Servo，非阻塞旋轉後自動恢復。
+- 伺服馬達 A（掃把）：Web「旋轉 A」執行 0°→130°→0°（每段 500ms，結束停在 0°），Web「強制 90°」移到 90° 後固定；PS4 Cross 鈕觸發同一旋轉序列。兩指令互相中斷。
 - 已新增伺服馬達 C「左右移動」控制（Web 左移/右移按鈕 + PS4 十字鍵 D-pad 左/右），按左移到固定角度、按右移到固定角度，到角後維持。
 - 腳位/角度/時間為待硬體驗證的預設值，請依實際接線與 `config.h` 調整。
 
@@ -147,7 +147,8 @@ ESP32_DualMotor_Controller/
 | GET | `/elev-top-hold` | 電梯按住上升（`elevatorWebHoldUp()`，持續運轉至放開或 `/stop`） |
 | GET | `/elev-floor-hold` | 電梯按住下降（`elevatorWebHoldDown()`，持續運轉至放開或 `/stop`） |
 | GET | `/elev-stop` | 電梯立即停止（優先權最高） |
-| GET | `/servo-a` | 觸發伺服馬達 A 旋轉固定角度後自動恢復 |
+| GET | `/servo-a` | 伺服馬達 A 旋轉序列 0° → 130° → 0°（每段 500ms，結束停在 0°） |
+| GET | `/servo-a-90` | 伺服馬達 A 強制移到 90° 並固定，直到下一次指令 |
 | GET | `/door-open` | 開門（servo B → `SERVO_B_OPEN_ANGLE`） |
 | GET | `/door-close` | 關門（servo B → `SERVO_B_HOME_ANGLE`） |
 | GET | `/servo-c-left` | 伺服馬達 C 移到左側固定角度 |
@@ -292,11 +293,15 @@ right = right * fixedSpeed / maxValue;
 - 馬達輸出範圍：`-MOTOR_PWM_MAX..MOTOR_PWM_MAX` (`-255..255`)
 - DB/死區處理：controller 協調 PWM，motor 模組只負責 PWM。
 
-### 7.2 伺服馬達 A
+### 7.2 伺服馬達 A（掃把）
 
-- 已新增伺服馬達 A 基礎控制（`servo.h` / `servo.cpp`）。
-- 使用 `ESP32Servo`，預設腳位 `SERVO_A_PIN=32`（**未驗證**）。
-- 觸發後旋轉 `SERVO_A_ROTATE_ANGLE=90` 度（home `0`），維持 `SERVO_A_HOLD_TIME_MS=500` ms 後非阻塞恢復原位。
+- 伺服馬達 A 控制（`servo.h` / `servo.cpp`），使用 `ESP32Servo`，預設腳位 `SERVO_A_PIN=32`（**未驗證**）。
+- 兩種指令，皆非阻塞且互相中斷：
+  - **旋轉**（Web `/servo-a`、PS4 Cross）：序列 `SERVO_A_HOME_ANGLE(0°)` → `SERVO_A_ROTATE_ANGLE(130°)` → `0°`，每一步維持 `SERVO_A_HOLD_TIME_MS=500` ms，結束後停在 `0°`。
+  - **強制 90°**（Web `/servo-a-90`）：移到 `SERVO_A_FORCE_ANGLE(90°)` 並固定，不自動復原；再按旋轉即離開 90° 並執行上述序列。
+- 在 90° 固定中按旋轉、或旋轉進行中按 90°，都會立即覆寫目前動作與狀態（不等待原序列結束）。
+- `updateServo()` 只在旋轉序列進行時推進；固定在 90° 時不動作。
+- 來源碼 `servoSource`（0=NONE, 1=WEB, 2=PS4）；`isServoABusy()` 只在旋轉序列期間為 true。
 
 ### 7.3 門（Servo B）
 
@@ -369,7 +374,8 @@ right = right * fixedSpeed / maxValue;
 - [x] controlMode 顯示於網頁。
 - [x] 編譯通過（`esp32-bluepad32:esp32:esp32`，EXIT_CODE=0）。
 - [x] ADC/PWM 8-bit (`analogWriteResolution(8)`)。
-- [x] 伺服馬達 A 基礎控制（Web `/servo-a` + PS4 Cross，旋转 hold 後非阻塞恢復）。
+- [x] 伺服馬達 A 旋轉序列（Web `/servo-a` + PS4 Cross）：0° → 130° → 0°，每段 500ms，結束停在 0°。
+- [x] 伺服馬達 A 強制 90°（Web `/servo-a-90`）：移到 90° 後固定，與旋轉序列互相中斷。
 - [x] 電梯直接控制：Web「塔頂／地板」按住持續升降、放開即停；PS4 右搖桿手動升降、回死區停；無虛擬位置／軟限位（未硬體驗證）。
 - [x] 伺服馬達 C 左右移動：Web `/servo-c-left` `/servo-c-right` 與頁面「左移/右移」按鈕；PS4 D-pad 左/右邊緣觸發；移到固定角度後維持（未硬體驗證）。
 - [x] 伺服馬達 C 自我測試：Web `/servo-c-test` 與頁面「左右測試」按鈕，序列埠逐步印出角度與脉寬（µs），用於區分角度/訊號/供電故障。
@@ -414,7 +420,8 @@ constexpr unsigned int MOTOR_PWM_FREQUENCY_HZ = 20000;
 
 constexpr int SERVO_A_PIN = 32;
 constexpr int SERVO_A_HOME_ANGLE = 0;
-constexpr int SERVO_A_ROTATE_ANGLE = 90;
+constexpr int SERVO_A_ROTATE_ANGLE = 130;
+constexpr int SERVO_A_FORCE_ANGLE = 90;
 constexpr unsigned long SERVO_A_HOLD_TIME_MS = 500;
 
 constexpr int SERVO_B_PIN = 33;
@@ -501,6 +508,17 @@ void elevatorWebHoldDown();           // Web 按住下降
 void elevatorStop();                  // 立即停止（優先權最高）
 void updateElevator();                // 空函式，保留供既有呼叫
 int  getElevatorSource();             // 0=NONE, 1=WEB, 2=PS4
+```
+
+### 10.8 servo 模組 API（伺服 A）
+
+```cpp
+void initServo();
+void triggerServoA(int source = 0);   // 旋轉序列 0° → 130° → 0°，每段 500ms，結束停在 0°
+void forceServoA90(int source = 0);   // 強制移到 90° 並固定，直到下一次指令
+void updateServo();                   // 由 updateController() 每圈呼叫，推進旋轉序列
+int  getServoSource();                // 0=NONE, 1=WEB, 2=PS4
+bool isServoABusy();                  // 旋轉序列進行中才為 true
 ```
 
 ---
@@ -967,6 +985,33 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
   - 未做實機燒錄與電梯測試。
 - 安全性提醒：直接控制沒有位置回饋與軟限位，按住不放會持續頂到機構；需由操作者放開或按「停止」，無過電流/堵轉保護。
 - 尚未完成的事項：實機驗證按住升降與放開停止、GPIO25/26 輸出、Web/PS4 接管行為；其餘同第 9 節。
+
+---
+
+### 13.16 2026-12-02 — 伺服馬達 A（掃把）改為「旋轉序列 + 強制 90°」
+
+- 需求：Web 新增「強制 90°」按鈕（移動到 90° 後固定在該角度）；原「旋轉 A」改為 0° → 130° → 0°（每段 500ms，結束停在 0°）；兩指令互相中斷。PS4 Cross 維持旋轉，套用新的 3 步序列。
+- 修改的檔案：`config.h`、`servo.h`、`servo.cpp`、`web.cpp`、`README.md`
+- 新增或修改的 GPIO：無（`SERVO_A_PIN=32` 不變）。
+- 新增/修改的控制參數：
+  - `SERVO_A_ROTATE_ANGLE`：90 → 130（旋轉序列峰值角度）。
+  - 新增 `SERVO_A_FORCE_ANGLE = 90`（強制固定角度）。
+  - `SERVO_A_HOLD_TIME_MS = 500` 語意改為「旋轉序列每一步的維持時間」（**未驗證**）。
+- 實作方式：
+  - `servo.cpp` 狀態機改為三態：`SERVO_A_IDLE`（停在 0°）、`SERVO_A_HOLD_90`（固定在 90°）、`SERVO_A_ROTATING`（序列進行中）。
+  - `triggerServoA()` 無條件重新開始：立即寫 0°，由 `updateServo()` 非阻塞地在 500ms 後寫 130°、再 500ms 後寫 0° 並回到 IDLE。
+  - 新增 `forceServoA90()`：立即寫 90° 並切到 HOLD_90，`updateServo()` 不再推進，故進行中的旋轉被中斷；之後按旋轉會立即離開 90° 重新執行序列。
+  - Web 新增 `/servo-a-90` 路由與「強制 90°」按鈕（靜態內容，`getHTML()` cache key 不變）。
+  - PS4 `handleServoPS4()` 仍呼叫 `triggerServoA(2)`，未新增 PS4 的 90° 按鈕（依使用者確認）。
+- 安全性說明：未變更車輪、電梯、門、伺服 C 的任何控制語義或仲裁；伺服 A 只寫入自己的 `Servo` 物件。所有角度寫入仍 `constrain(0,180)`；計時沿用 `(long)(millis() - nextAt) < 0` 的非阻塞、可跨越 millis 溢位寫法。
+- 編譯及測試結果：
+  - `arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 --build-path <獨立暫存路徑>` 成功（EXIT_CODE=0）。
+  - Flash 1,177,025 / 1,310,720 bytes（約 89%）；RAM 106,820 / 327,680 bytes（約 32%）。
+  - 未做實機燒錄與伺服 A 測試。
+- 尚未完成的事項：
+  - 實機驗證伺服 A 腳位、0°/90°/130° 實際機械角度與 500ms 步距是否足夠轉到位。
+  - 若 130° 超出機構行程，調整 `SERVO_A_ROTATE_ANGLE`；若 90° 位置與掃把機構不符，調整 `SERVO_A_FORCE_ANGLE`（皆在 `config.h`）。
+  - 其餘同第 9 節。
 
 ---
 
