@@ -152,6 +152,7 @@ ESP32_DualMotor_Controller/
 | GET | `/servo-c-left` | 伺服馬達 C 移到左側固定角度 |
 | GET | `/servo-c-right` | 伺服馬達 C 移到右側固定角度 |
 | GET | `/servo-c-test` | 伺服馬達 C 自我測試：90° → 左 → 右 → 90°（每步 1.5 秒，非阻塞） |
+| GET | `/servo-c-cal` | 伺服馬達 C 脉寬校准：600/900/1200/1500/1800/2100/2400us 逐段輸出（每步 1.5 秒，非阻塞） |
 
 ### 4.4 控制資料流（Web）
 
@@ -326,17 +327,19 @@ right = right * fixedSpeed / maxValue;
 ### 7.5 伺服馬達 C（左右移動）
 
 - 已新增伺服馬達 C「左右移動」控制（`servo_c.h` / `servo_c.cpp`），使用 `ESP32Servo`。
-- 預設腳位 `SERVO_C_PIN=13`、pulse `SERVO_C_MIN_PULSE_US=1000` / `SERVO_C_MAX_PULSE_US=2000`、左角度 `SERVO_C_LEFT_ANGLE=0`、右角度 `SERVO_C_RIGHT_ANGLE=180`（**未驗證**）。
-  - 明確指定 1000~2000us 而非 ESP32Servo 預設 544~2400us：預設範圍會把舵盤推過機械終點造成堵轉（有聲音但不轉）。
-  - 角度 0/180 為目前設定值（曾改 30/150 避開終點，後調回）；若實機又出現堵轉嗡嗡聲，先縮小角度範圍。
-- 行為：**位置式**（非定時恢復）。按「左」移到左固定角度、按「右」移到右固定角度，到角後維持不動，直到下一次指令；開機初始化停在左角度。
-- 角度一律 `constrain` 到 `0..180`。
-- Web 路由：`/servo-c-left`、`/servo-c-right`、`/servo-c-test`，頁面新增「左移」「右移」「左右測試」按鈕。
-- 自我測試（`servoCTest()` / `updateServoC()`）：依序 90° → 左 → 右 → 90°，每步停留 1500 ms 後自動結束；由 `updateController()` 每圈呼叫 `updateServoC()` 推進（非阻塞）。手動「左/右」指令會取消進行中的測試。
-  - 判讀方式：中位 90° 會動但左右不動 → 角度超出機構行程，需調整 `SERVO_C_LEFT_ANGLE`/`SERVO_C_RIGHT_ANGLE`；完全不動 → 訊號（GPIO13）或供電問題。
-- `initServoC()` 成功時印 `Servo C initialized (pin=13, pulse=1000..2000us, start angle=<左角度>)`；attach 失敗時印 `[Servo C] attach FAILED (pin=13)`，之後所有寫入都不會輸出 PWM。
+- 預設腳位 `SERVO_C_PIN=13`（**未驗證**）。角度與脉寬已解耦：邏輯角度 `SERVO_C_LEFT_ANGLE=0` / `SERVO_C_RIGHT_ANGLE=180`，實際脉寬由 `SERVO_C_LEFT_PULSE_US=600` / `SERVO_C_RIGHT_PULSE_US=2400` 決定（**均未驗證**）。
+  - 原因：實測 1000~2000us 時 Serial 正確印出 angle=0/180，但伺服只走 90°；代表這顆一般 180° 伺服的完整行程需要更寬的脉寬跨度。故 attach 範圍放寬到 `SERVO_C_ATTACH_MIN_PULSE_US=500` / `MAX=2500`（ESP32Servo 硬極限），再從 600/2400us（約 162°）安全起點校準，避免直接推到 500/2500us 機械終點堵轉。
+  - `servoCWrite()` 改用 `writeMicroseconds()` 直接輸出換算後的脉寬，不再用 `write(angle)` 的內建 0~180→min/max 映射。
+- 行為：**位置式**（非定時恢復）。按「左」移到左端點脉寬、按「右」移到右端點脉寬，到角後維持不動，直到下一次指令；開機初始化停在左端點。
+- 角度與脉寬一律 `constrain` 到設定範圍（角度 0~180，脉寬 500~2500us）。
+- Web 路由：`/servo-c-left`、`/servo-c-right`、`/servo-c-test`、`/servo-c-cal`，頁面新增「左移」「右移」「左右測試」「脉寬校准」按鈕。
+- 自我測試（`servoCTest()` / `updateServoC()`）：依序 90° → 左 → 右 → 90°，每步停留 1500 ms 後自動結束；90° 自動落在兩端點脉寬中點（目前 1500us）。由 `updateController()` 每圈呼叫 `updateServoC()` 推進（非阻塞）。手動「左/右」或校准指令會取消進行中的序列。
+  - 判讀方式：中位 90° 會動但左右不動 → 端點脉寬超出機構行程，需調整 `SERVO_C_LEFT_PULSE_US`/`SERVO_C_RIGHT_PULSE_US`；完全不動 → 訊號（GPIO13）或供電問題。
+- 脉寬校准（`servoCCalibration()` / `updateServoC()`）：依序輸出 `SERVO_C_CAL_PULSES_US`（600/900/1200/1500/1800/2100/2400us），每步停留 1500 ms 後自動結束；用肉眼量出實際行程後回填 `SERVO_C_LEFT_PULSE_US` / `SERVO_C_RIGHT_PULSE_US`。
+- 所有伺服 C 的 Serial 訊息現在都同時印出角度與實際脉寬（µs），可直接判讀韌體輸出。
+- `initServoC()` 成功時印 `Servo C initialized (pin=13, attach=500..2500us, left=600us, right=2400us, start angle=0, pulse=600us)`；attach 失敗時印 `[Servo C] attach FAILED (pin=13)`，之後所有寫入都不會輸出 PWM。
 - PS4 使用十字鍵 D-pad 左/右（`myController->dpad() & DPAD_LEFT` / `DPAD_RIGHT`，邊緣觸發），呼叫 `servoMoveLeft(2)` / `servoMoveRight(2)`。
-- 來源碼：`servoCSource`（0=NONE, 1=WEB, 2=PS4）；狀態查詢 `getServoCSource()`、`getServoCAngle()`。
+- 來源碼：`servoCSource`（0=NONE, 1=WEB, 2=PS4）；狀態查詢 `getServoCSource()`、`getServoCAngle()`；序列查詢 `isServoCTesting()`、`isServoCCalibrating()`。
 - 與車輪馬達無關：不寫 DC 馬達/elevator 輸出，也不改變控制權仲裁。
 
 ### 7.3 驅動器注意
@@ -371,13 +374,14 @@ right = right * fixedSpeed / maxValue;
 - [x] 伺服馬達 A 基礎控制（Web `/servo-a` + PS4 Cross，旋转 hold 後非阻塞恢復）。
 - [x] 電梯兩層 Web 目標移動（高樼 / 低樼）與停止；PS4 右搖桿手動上升/下降保留；虛擬位置自動停車（未硬體驗證）。
 - [x] 伺服馬達 C 左右移動：Web `/servo-c-left` `/servo-c-right` 與頁面「左移/右移」按鈕；PS4 D-pad 左/右邊緣觸發；移到固定角度後維持（未硬體驗證）。
-- [x] 伺服馬達 C 自我測試：Web `/servo-c-test` 與頁面「左右測試」按鈕，序列埠逐步印出角度，用於區分角度/訊號/供電故障。
+- [x] 伺服馬達 C 自我測試：Web `/servo-c-test` 與頁面「左右測試」按鈕，序列埠逐步印出角度與脉寬（µs），用於區分角度/訊號/供電故障。
+- [x] 伺服馬達 C 脉寬校准：Web `/servo-c-cal` 與頁面「脉寬校准」按鈕，逐段輸出 600~2400us，用於找出實際端點。
 ---
 ## 9. 目前尚未完成的功能
 
 - [ ] 電梯 Web 目標移動的其他驗證（PS4 右搖桿、虛擬位置/時間校正）（未硬體驗證）。
 - [ ] 伺服馬達 A 實機驗證（pin、角度、PWM 資源冲突）。
-- [ ] 伺服馬達 C（左右移動）實機驗證（pin 13、角度 0/180、與 A/B 的 PWM 資源）。
+- [ ] 伺服馬達 C（左右移動）實機驗證（pin 13、脉寬端點 600/2400us、與 A/B 的 PWM 資源）；需完成校准使左↔右實際行程達 180°。
 - [ ] 馬達編碼器/RPM 量測。
 - [ ] 閉迴路 PID 定速（目前僅 PWM）。
 - [ ] 持久化設定（重新開機後 fixed speed 不保存）。
@@ -420,10 +424,14 @@ constexpr int SERVO_B_HOME_ANGLE = 0;
 constexpr int SERVO_B_OPEN_ANGLE = 120;
 
 constexpr int SERVO_C_PIN = 13;
-constexpr int SERVO_C_MIN_PULSE_US = 1000;
-constexpr int SERVO_C_MAX_PULSE_US = 2000;
+constexpr int SERVO_C_ATTACH_MIN_PULSE_US = 500;
+constexpr int SERVO_C_ATTACH_MAX_PULSE_US = 2500;
+constexpr int SERVO_C_LEFT_PULSE_US = 600;
+constexpr int SERVO_C_RIGHT_PULSE_US = 2400;
 constexpr int SERVO_C_LEFT_ANGLE = 0;
 constexpr int SERVO_C_RIGHT_ANGLE = 180;
+constexpr int SERVO_C_CAL_PULSES_US[] = {600, 900, 1200, 1500, 1800, 2100, 2400};
+constexpr unsigned long SERVO_C_CAL_STEP_MS = 1500;
 
 ```
 
@@ -476,9 +484,11 @@ void initServoC();
 void servoMoveLeft(int source = 0);   // 1 = Web, 2 = PS4
 void servoMoveRight(int source = 0);
 void servoCTest(int source = 0);      // 自我測試：90 → 左 → 右 → 90，每步 1500ms
-bool isServoCTesting();               // 測試是否執行中
-void updateServoC();                  // 由 updateController() 每圈呼叫，推進測試
-int getServoCSource();               // 0=NONE, 1=WEB, 2=PS4
+void servoCCalibration(int source = 0); // 脉寬校准：600~2400us 逐段輸出，每步 1500ms
+bool isServoCTesting();               // 自我測試是否執行中
+bool isServoCCalibrating();           // 脉寬校准是否執行中
+void updateServoC();                  // 由 updateController() 每圈呼叫，推進序列
+int getServoCSource();                // 0=NONE, 1=WEB, 2=PS4
 int getServoCAngle();                 // 0~180，開機預設為左側角度
 ```
 
@@ -891,6 +901,36 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
   - 依上述判讀結果確認是接線/供電問題還是到位判定問題。
   - 電梯實體位置目前**沒有回饋**（無編碼器/限位開關），開機只能假設在地板；若需實體同步，需新增限位開關或「重新校正位置」指令。
   - 其餘同第 9 節。
+
+---
+
+### 13.14 2026-12-02 — 伺服馬達 C「按左/右只轉 90°」除錯（角度與脉寬解耦）
+
+- 症狀：Web/PS4 按「左移」「右移」時，Serial 正確印出 `angle=0` / `angle=180`（與 `config.h` 設定一致），但伺服實際只轉約 90°，不是設計上的 180° 行程差。
+- 靜態檢查（確認不是程式邏輯 bug）：
+   - 指令鏈完整：`/servo-c-left` → `servoMoveLeft(1)` → `servoCWrite(SERVO_C_LEFT_ANGLE=0)`；`/servo-c-right` → `servoMoveRight(1)` → `servoCWrite(SERVO_C_RIGHT_ANGLE=180)`；`servoCWrite()` 只做 `constrain(0..180)`，沒有砍半。
+   - PS4 D-pad 走同一組函式；沒有任何地方重新定義或改寫伺服 C 角度。
+   - 查 `ESP32Servo.cpp:152-165`：`write(angle)` 用 `map(value, 0, 180, min, max)` 轉脉寬；原設定 `attach(pin, 1000, 2000)` 確實要求 1000µs 脉寬跨度（標準 180° 定義）。
+   - 結論：韌體指令正確；90° 來自 **脉寬端點與這顆一般 180° 伺服實際機械行程不匹配**（13.11 用 544~2400us 時推過終點堵轉，改 1000~2000us 後會動但只走一半行程，兩個現象一致）。
+- 修改的檔案：`config.h`、`servo_c.h`、`servo_c.cpp`、`web.cpp`、`README.md`
+- 修改內容（角度與脉寬解耦）：
+   - `config.h`：`SERVO_C_MIN/MAX_PULSE_US` 改名為 `SERVO_C_ATTACH_MIN/MAX_PULSE_US = 500/2500`（library 硬極限，避免 `writeMicroseconds()` 被 clamp）；新增 `SERVO_C_LEFT_PULSE_US=600`、`SERVO_C_RIGHT_PULSE_US=2400` 作為可校準端點（安全起點約 162°，不直接推 500/2500us）；新增 `SERVO_C_CAL_PULSES_US[]` 與 `SERVO_C_CAL_STEP_MS`。邏輯角度 0/180 保持不變。
+   - `servo_c.cpp`：新增 `servoCAngleToPulse()` / `servoCPulseToAngle()`；`servoCWrite()` 改用 `servoC.writeMicroseconds()` 而非 `write(angle)`；新增 `static servoCLastPulseUs` 並讓所有 Serial 訊息同時印 angle 與 µs；新增非阻塞脉寬校准序列 `servoCCalibration()` / `isServoCCalibrating()`，由 `updateServoC()` 推進；手動左/右、自我測試、校准三者互相取消。
+   - `web.cpp`：新增 `/servo-c-cal` route 與頁面「脉寬校准」按鈕（靜態按鈕，`getHTML()` cache key 不變）。
+- 新增/修改的 GPIO：無（`SERVO_C_PIN=13` 不變）。
+- 新增/修改的控制參數：`SERVO_C_ATTACH_MIN/MAX_PULSE_US=500/2500`、`SERVO_C_LEFT_PULSE_US=600`、`SERVO_C_RIGHT_PULSE_US=2400`、`SERVO_C_CAL_PULSES_US`、`SERVO_C_CAL_STEP_MS=1500`（**均未實機驗證**）。
+- 編譯及測試結果：
+   - `arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32` 成功（EXIT_CODE=0）。因 Arduino IDE 的 daemon 鎖住預設 build cache，改用獨立的 `--build-path` 編譯，避免 `unlinkat ... used by another process` 與 ESP32Servo `.o` 競態錯誤。
+   - Flash 1,178,305 / 1,310,720 bytes（約 89%）；RAM 106,860 / 327,680 bytes（約 32%）。
+   - 未做實機燒錄與伺服測試；校准端點與實際 180° 行程仍需實機驗證。
+- 判讀／校准方式（下一次實機測試）：
+   1. 開機看 `Servo C initialized (..., left=600us, right=2400us, ...)` 確認端點已套用。
+   2. 按「左移/右移」，Serial 應印 `angle=0, pulse=600us` / `angle=180, pulse=2400us`；若脉寬正確但行程不足 180°，按「脉寬校准」觀察 600/900/.../2400us 各段的實際位置，找出機構的左右極限。
+   3. 將量到的左右極限回填 `SERVO_C_LEFT_PULSE_US` / `SERVO_C_RIGHT_PULSE_US`（預期需比 1000/2000 更寬，但避開 500/2500us 機械終點以免堵轉），重新燒錄後再按左/右確認達 180°。
+- 尚未完成的事項：
+   - 實機校准脉寬端點，確認左↔右達約 180° 且不嗡嗡堵轉。
+   - 若這顆伺服實際行程本來就只有 90°（機構/舵機限制），則不能靠放寬脉寬解決，需改用合適伺服或修改機構。
+   - 其餘同第 9 節。
 
 ---
 

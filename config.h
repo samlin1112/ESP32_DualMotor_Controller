@@ -33,7 +33,7 @@ constexpr unsigned int MOTOR_PWM_FREQUENCY_HZ = 20000;
 constexpr int ELEVATOR_IN1 = 25;
 constexpr int ELEVATOR_IN2 = 26;
 constexpr int ELEVATOR_SPEED = 255;           // PWM 0~255，待驗證
-constexpr unsigned long ELEVATOR_RUN_TIME_MS = 2000; // Web 由地板升到塔頂的總運轉時間，待驗證
+constexpr unsigned long ELEVATOR_RUN_TIME_MS = 10000; // Web 由地板升到塔頂的總運轉時間，待驗證
 // Web 兩層高度（低樼=0ms；高樼=RUN_TIME）
 
 // ==================== 伺服馬達 A(掃把) ====================
@@ -53,9 +53,19 @@ constexpr int SERVO_B_OPEN_ANGLE = 120;           // 開門旋轉角度
 // 按「左」移到 SERVO_C_LEFT_ANGLE、按「右」移到 SERVO_C_RIGHT_ANGLE，到角後維持不動。
 // 注意：以下 GPIO 與角度皆為預設值，尚未硬體驗證，請依實際接線修改
 constexpr int SERVO_C_PIN = 13;                    // ESP32Servo PWM 腳位（未與既有腳位衝突的預設值）
-// ESP32Servo 預設 pulse 為 544~2400us，比標準伺服的 1000~2000us 更容易把舵盤推過機械終點，
-// 造成「有聲音但不轉」的堵轉。此處明確指定 1000~2000us。
-constexpr int SERVO_C_MIN_PULSE_US = 1000;         // 0 度對應的 pulse 寬度（us）
-constexpr int SERVO_C_MAX_PULSE_US = 2000;         // 180 度對應的 pulse 寬度（us）
-constexpr int SERVO_C_LEFT_ANGLE = 0;             // 「左」固定角度（避開機械終點，實機驗證後可調）
-constexpr int SERVO_C_RIGHT_ANGLE = 180;           // 「右」固定角度（避開機械終點，實機驗證後可調）
+
+// 角度與脉寬已解耦：角度是邏輯值（顯示/自我測試用），實際脉寬由下面兩個端點決定。
+// 實測 1000~2000us 時這顆伺服只走 90°，代表其完整 180° 行程需要更寬的脉寬跨度；
+// 故 attach 範圍放寬到 ESP32Servo 允許的 500~2500us，再由 LEFT/RIGHT_PULSE_US 決定端點。
+// 初始端點取 600/2400us（約 162°）為安全起點，避免直接推到 500/2500us 機械終點造成堵轉。
+constexpr int SERVO_C_ATTACH_MIN_PULSE_US = 500;   // ESP32Servo attach 下限（library 硬極限）
+constexpr int SERVO_C_ATTACH_MAX_PULSE_US = 2500;  // ESP32Servo attach 上限（library 硬極限）
+constexpr int SERVO_C_LEFT_PULSE_US = 600;         // 「左」實際脉寬（us），實機校准後調整
+constexpr int SERVO_C_RIGHT_PULSE_US = 2400;       // 「右」實際脉寬（us），實機校准後調整
+
+constexpr int SERVO_C_LEFT_ANGLE = 0;              // 「左」邏輯角度
+constexpr int SERVO_C_RIGHT_ANGLE = 180;           // 「右」邏輯角度（與左相差 180°）
+
+// 脉寬校准序列：非阻塞，每個脉寬停留 SERVO_C_CAL_STEP_MS，肉眼量出實際行程後回填端點。
+constexpr int SERVO_C_CAL_PULSES_US[] = {600, 900, 1200, 1500, 1800, 2100, 2400};
+constexpr unsigned long SERVO_C_CAL_STEP_MS = 1500;

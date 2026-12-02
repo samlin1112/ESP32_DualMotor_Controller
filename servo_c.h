@@ -2,24 +2,30 @@
 
 // 伺服馬達 C 控制介面：左右移動到固定角度
 // 注意：SERVO_C_* 參數/腳位為待硬體驗證的預設值，請依 config.h 與實際接線調整。
+// 角度為邏輯值，實際脉寬由 SERVO_C_LEFT_PULSE_US / SERVO_C_RIGHT_PULSE_US 決定（見 config.h）。
 
 void initServoC();
 
-// 移動到左側固定角度（SERVO_C_LEFT_ANGLE），到角後維持不動，直到下一次指令。
+// 移動到左側固定角度（SERVO_C_LEFT_ANGLE → SERVO_C_LEFT_PULSE_US），到角後維持不動，直到下一次指令。
 // source: 0 = 未指定, 1 = Web, 2 = PS4
 void servoMoveLeft(int source = 0);
 
-// 移動到右側固定角度（SERVO_C_RIGHT_ANGLE），到角後維持不動，直到下一次指令。
+// 移動到右側固定角度（SERVO_C_RIGHT_ANGLE → SERVO_C_RIGHT_PULSE_US），到角後維持不動，直到下一次指令。
 void servoMoveRight(int source = 0);
 
 // 自我測試：依序 90° → 左 → 右 → 90°，每步停留 1.5 秒後自動結束（非阻塞）。
 // 用途：區分「角度超出機構行程」與「訊號/供電異常」兩類故障。
 void servoCTest(int source = 0);
 
+// 脉寬校准：依序輸出 SERVO_C_CAL_PULSES_US 的每個脉寬，每步停留 1.5 秒後自動結束（非阻塞）。
+// 用途：用肉眼量出這顆伺服的實際左右端點，再把數值回填到 config.h 的 LEFT/RIGHT_PULSE_US。
+void servoCCalibration(int source = 0);
+
 // 測試是否仍在執行中
 bool isServoCTesting();
+bool isServoCCalibrating();
 
-// 由主迴圈（updateController）呼叫，推進自我測試序列
+// 由主迴圈（updateController）呼叫，推進自我測試／脉寬校准序列
 void updateServoC();
 
 // 狀態查詢（0=NONE, 1=WEB, 2=PS4）
