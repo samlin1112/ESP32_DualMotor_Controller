@@ -89,7 +89,7 @@ button.hold {
   font-size: 17px;
   background: #e53935;
 }
-.stack-btn, .sendup-btn, .hold-elev-btn {
+.stack-btn, .sendup-btn, .hold-elev-btn, .goto-btn {
   width: 145px;
   height: 55px;
   font-size: 20px;
@@ -97,6 +97,7 @@ button.hold {
 .stack-btn { background: #FF9800; }
 .sendup-btn { background: #009688; }
 .hold-elev-btn { background: #3F51B5; }
+.goto-btn { background: #00796B; }
 </style>
 </head>
 <body>
@@ -138,16 +139,26 @@ value="%SPEED%" required>
 <p><button class="hold" data-cmd="/backward">後退</button></p>
 
 <h2>電梯控制</h2>
-<p style="font-size:14px;color:#555;">按住「塔頂／地板」持續運轉，放開即停止</p>
+<p style="font-size:14px;color:#555;">
+「上升／下降」：按住持續運轉，放開即停止（手動操作後虛擬位置重置為塔頂）。
+</p>
 
 <p>
-<button class="hold" data-cmd="/elev-top-hold" data-release="/elev-stop">塔頂</button>
-<button class="hold" data-cmd="/elev-floor-hold" data-release="/elev-stop">地板</button>
+<button class="hold" data-cmd="/elev-top-hold" data-release="/elev-stop">上升</button>
+<button class="hold" data-cmd="/elev-floor-hold" data-release="/elev-stop">下降</button>
 <a href="/elev-stop"><button class="stop">停止</button></a>
 </p>
 
 <p style="font-size:14px;color:#555;">
-「電梯維持」：按一次即持續慢速上升，放開按鈕也維持；直到按下「地板」下降或「停止」才解除。
+「塔頂／地板」：按一次即依虛擬位置自動運轉到定位後停止（假設運轉速度穩定）。
+</p>
+<p>
+<a href="/elev-top"><button class="goto-btn">塔頂</button></a>
+<a href="/elev-floor"><button class="goto-btn">地板</button></a>
+</p>
+
+<p style="font-size:14px;color:#555;">
+「電梯維持」：按一次即持續慢速上升，放開按鈕也維持；直到按下「下降」或「停止」才解除。
 </p>
 <p><a href="/elev-hold"><button class="hold-elev-btn">電梯維持</button></a></p>
 
@@ -347,15 +358,18 @@ void setupWebServer() {
     sendHTML();
   });
 
-  // 電梯按住持續：與車輪的 hold 按鈕共用同一套 pointerdown / pointerup 機制。
+  // 電梯「上升／下降」按住持續：與車輪的 hold 按鈕共用同一套 pointerdown / pointerup 機制。
   // pointerdown 送出一次指令讓馬達持續運轉；放開時通用的 releaseHold() 會送
-  // /stop，其中的 elevatorStop() 負責停止電梯（同車輪放開即停）。
+  // /elev-stop，其中的 elevatorStop() 負責停止電梯（同車輪放開即停）。
+  // 手動升降一律先把虛擬位置重置為塔頂（假設操作者已手動回到塔頂）。
   server.on("/elev-top-hold", HTTP_GET, []() {
+    elevatorResetVirtualPositionToTop();
     elevatorWebHoldUp();
     sendHTML();
   });
 
   server.on("/elev-floor-hold", HTTP_GET, []() {
+    elevatorResetVirtualPositionToTop();
     elevatorWebHoldDown();
     sendHTML();
   });
@@ -365,9 +379,22 @@ void setupWebServer() {
     sendHTML();
   });
 
+  // 「塔頂／地板」：依虛擬位置自動運轉到定位後停止（非阻塞，由 updateElevator() 推進）。
+  server.on("/elev-top", HTTP_GET, []() {
+    elevatorMoveToTop();
+    sendHTML();
+  });
+
+  server.on("/elev-floor", HTTP_GET, []() {
+    elevatorMoveToFloor();
+    sendHTML();
+  });
+
   // 「電梯維持」：按一次即閂鎖慢速上升，放開按鈕也不停；
-  // 直到按「地板」下降（elevatorWebHoldDown）或「停止」（elevatorStop）才解除。
+  // 直到按「下降」（elevatorWebHoldDown）或「停止」（elevatorStop）才解除。
+  // 同屬手動升降，先把虛擬位置重置為塔頂。
   server.on("/elev-hold", HTTP_GET, []() {
+    elevatorResetVirtualPositionToTop();
     elevatorWebHoldLatch();
     sendHTML();
   });

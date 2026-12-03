@@ -17,7 +17,8 @@
   - 控制 2 顆 DC 馬達（左/右）via DRV8833 4 路 IN 腳位 PWM。
   - 支援網頁定速（fixed speed，0~255 PWM）與方向控制。
   - 網頁控制與 PS4 控制權仲裁，避免 PS4 小幅抖動覆蓋網頁指令。
-- 目前 **沒有** 編碼器、PID、RPM 閉迴路速度控制；所謂「定速」為固定 PWM。
+  - 電梯「上升／下降」按住持續升降；「塔頂／地板」單鍵依虛擬位置（假設速度穩定、以時間推算）自動運轉到定位；手動升降一律重置虛擬位置為塔頂。
+- 目前 **沒有** 編碼器、PID、RPM 閉迴路速度控制；所謂「定速」為固定 PWM。電梯亦無實體位置回饋，虛擬位置純以時間推算。
 - 伺服馬達 A（掃把）：Web「旋轉 A」執行 0°→130°→0°（每段 500ms，結束停在 0°），Web「強制 90°」移到 90° 後固定；PS4 Cross 鈕觸發同一旋轉序列。兩指令互相中斷。
 - 已新增伺服馬達 C「左右移動」控制（Web 左移/右移按鈕 + PS4 十字鍵 D-pad 左/右），按左／右移到端點後停留 `SERVO_C_RETURN_HOLD_MS` 再自動回到 `SERVO_C_FORCE_ANGLE`；Web 另有「強制 90°」按鈕，移到該角度後固定，直到下一次指令。
 - 已新增 Web「堆塔」自動序列（`/stack`，非阻塞）：伺服 A 旋轉一次 → 電梯上升 → 伺服 C 右移 → 電梯下降 → 停止電梯 → 伺服 C 左移；各段時間在 `config.h` 的 `STACK_*_MS` 調整。
@@ -127,8 +128,10 @@ ESP32_DualMotor_Controller/
 - 無 WebSocket、無背景輪詢；狀態更新仍由 HTTP 回傳的 HTML 提供。
 - 方向與電梯的「按住」按鈕使用 `fetch()` 送 GET：`pointerdown` 送出一次指令讓馬達持續運轉，
   `pointerup` / `pointercancel` / `blur` / 分頁隱藏時送出放開指令；其他連結仍由 `href` 觸發。
-  - 方向按鈕放開送 `/stop`（停車輪）；電梯按鈕用 `data-release="/elev-stop"` 只停電梯，
+  - 方向按鈕放開送 `/stop`（停車輪）；電梯「上升／下降」按鈕用 `data-release="/elev-stop"` 只停電梯，
     避免放開電梯時誤停 PS4 正在控制的車輪。
+  - 電梯「塔頂／地板」自動定位為一般 `<a href>` 單擊（非 `hold`），故不觸發放開停止；
+    由 firmware 的 `updateElevator()` 非阻塞推進至定位後自動停車。
 - HTML 由 `getHTML()` 每次請求重新產生，替換 token：
   - `%MODE%`：控制來源顯示文字
   - `%SPEED%`：目前 fixed speed
@@ -146,10 +149,12 @@ ESP32_DualMotor_Controller/
 | GET | `/left` | `webCommand(-255, 255)` |
 | GET | `/right` | `webCommand(255, -255)` |
 | GET | `/stop` | `webCommand(0, 0)` + `elevatorStop()`（放開按住按鈕時由前端送出） |
-| GET | `/elev-top-hold` | 電梯按住上升（`elevatorWebHoldUp()`，持續運轉至放開或 `/stop`） |
-| GET | `/elev-floor-hold` | 電梯按住下降（`elevatorWebHoldDown()`，持續運轉至放開或 `/stop`） |
-| GET | `/elev-stop` | 電梯立即停止（優先權最高，同時解除「電梯維持」） |
-| GET | `/elev-hold` | 「電梯維持」：閂鎖慢速上升（放開按鈕仍維持；按「地板」下降或「停止」才解除） |
+| GET | `/elev-top-hold` | 「上升」按住：先重置虚拟位置為塔頂再持續上升（`elevatorWebHoldUp()`，至放開或 `/elev-stop`） |
+| GET | `/elev-floor-hold` | 「下降」按住：先重置虚拟位置為塔頂再持續下降（`elevatorWebHoldDown()`，至放開或 `/elev-stop`） |
+| GET | `/elev-stop` | 電梯立即停止（優先權最高，同時解除「電梯維持」與自動定位；若在自動定位中停止，虚拟位置保留目前推估值） |
+| GET | `/elev-top` | 「塔頂」：依虚拟位置自動上升直到塔頂後停止（非阻塞，由 `updateElevator()` 推進） |
+| GET | `/elev-floor` | 「地板」：依虚拟位置自動下降直到地板後停止（非阻塞） |
+| GET | `/elev-hold` | 「電梯維持」：先重置虚拟位置為塔頂再閂鎖慢速上升（放開仍維持；按「下降」或「停止」才解除） |
 | GET | `/servo-a` | 伺服馬達 A 旋轉序列 0° → 130° → 0°（每段 500ms，結束停在 0°） |
 | GET | `/servo-a-90` | 伺服馬達 A 強制移到 90° 並固定，直到下一次指令 |
 | GET | `/door-open` | 開門（servo B → `SERVO_B_OPEN_ANGLE`） |
@@ -323,16 +328,21 @@ right = right * fixedSpeed / maxValue;
 
 - GPIO `ELEVATOR_IN1 = 25`、`ELEVATOR_IN2 = 26`（**未驗證**）。
 - 初始化改用 `initDcMotorPins()`（與車輪馬達相同的 PWM 頻率與開機 0% 輸出）。
-- **直接控制**：按住上升就上升、按住下降就下降，放開即停止；行為與車輪馬達一致。
-  - 已**完全移除虛擬位置**（`ELEVATOR_RUN_TIME_MS`、`elevPosMs`、殘差累積）、軟限位與自動定位停車；馬達只依目前按下的方向輸出 PWM，沒有「到位」或「自動停車」概念。
-  - PS4 右搖桿：上推上升、下推下降，速度依搖桿幅度；回死區即停止（無軟限位）。
-  - Web：頁面「塔頂」「地板」改為與車輪相同的 `hold` 按住按鈕，按住送一次 `/elev-top-hold` 或 `/elev-floor-hold` 持續運轉，放開時前端送 `/elev-stop`（只停電梯，不影響車輪）；另保留「停止」按鈕 `/elev-stop`。
-  - `ELEVATOR_SPEED = 255`（PWM）為 Web 按住升降的固定輸出；「電梯維持」使用獨立且較慢的 `ELEVATOR_HOLD_SPEED = 100`；無編碼器/PID。
-  - Web「電梯維持」（`/elev-hold`）：一般點擊按鈕（非 `hold`），按一次呼叫 `elevatorWebHoldLatch()` 即閂鎖慢速上升；放開按鈕**不會**送停止指令，PWM 輸出持續存在，直到按下「地板」下降（`elevatorWebHoldDown()`）或任何停止（`elevatorStop()`）才解除。來源仍為 WEB(1)，不改變 PS4 仲裁。
-- 舊路由 `/elev-top`、`/elev-floor`、`/elev-ladder`、`/elev-up`、`/elev-down` 及所屬自動定位 API **已移除**（不再有虛擬位置可供定位）。
-- PS4 與 Web 透過 `elevatorSource`（0=NONE, 1=WEB, 2=PS4）仲裁：Web 來源不會被已連線且位於死區的 PS4 右搖桿誤停；PS4 右搖桿可接管 Web 按住中的電梯。
-- `updateElevator()` 保留為空函式供 `updateController()` 既有呼叫（直接控制模式下無需定時任務）。
-- **Serial 診斷**：`elevator.cpp` 在來源/方向/幅度改變或停止時印 `[ELEV]` 前綴訊息（初始化、Web 按住／PS4 啟動、停止、馬達 PWM 輸出值），可區分「指令未到」與「GPIO 無輸出」；僅狀態改變時列印，不影響主迴圈反應速度。
+- **手動升降（直接控制）**：按住上升就上升、按住下降就下降，放開即停止；行為與車輪馬達一致。
+  - PS4 右搖桿：上推上升、下推下降，速度依搖桿幅度；回死區即停止（無軟限位）。每次呼叫 `elevatorSetUp/Down()` 皆把虛擬位置重置為塔頂。
+  - Web「上升／下降」按住按鈕（`data-cmd="/elev-top-hold"`／`"/elev-floor-hold"`）：與車輪相同的 `hold` 機制，按住送一次指令持續運轉，放開時前端送 `/elev-stop`（只停電梯，不影響車輪）；按下時先把虛擬位置重置為塔頂。另保留「停止」按鈕 `/elev-stop`。
+  - `ELEVATOR_SPEED = 220`（PWM）為 Web 按住升降與自動定位的固定輸出；「電梯維持」使用獨立且較慢的 `ELEVATOR_HOLD_SPEED = 250`；無編碼器/PID。
+  - Web「電梯維持」（`/elev-hold`）：一般點擊按鈕（非 `hold`），按一次呼叫 `elevatorWebHoldLatch()` 即閂鎖慢速上升；放開按鈕**不會**送停止指令，PWM 輸出持續存在，直到按下「下降」（`elevatorWebHoldDown()`）或任何停止（`elevatorStop()`）才解除。來源仍為 WEB(1)，不改變 PS4 仲裁；按下時同樣把虚拟位置重置為塔頂。
+- **虛擬位置與自動定位**（本次新增，假設運轉速度穩定）：
+  - 虛擬位置以時間線性推算：`0` = 地板、`ELEVATOR_RUN_TIME_MS`（預設 2000ms，未驗證）= 塔頂；開機初始化為塔頂。
+  - Web「塔頂」（`/elev-top` → `elevatorMoveToTop()`）：按一次即上升直到虚拟位置到達塔頂後自動停止；Web「地板」（`/elev-floor` → `elevatorMoveToFloor()`）：按一次即下降直到虚拟位置到達地板後自動停止。兩者為一般點擊按鈕（非 `hold`）。
+  - 由 `updateElevator()` 每圈非阻塞推進，抵達時精確落在目標並呼叫 `elevatorStop()`；使用 `(long)(millis() - at)` 寫法可跨越 `millis()` 溢位。
+  - **重置規則**：任何手動升降（上升／下降／電梯維持／PS4 右搖桿）皆呼叫 `elevatorResetVirtualPositionToTop()`，取消進行中的自動定位並把虚拟位置設為塔頂——假設操作者已手動回到塔頂才再次使用自動定位，避免機構位置與時間位置不一致。
+  - 在自動定位中按「停止」或 `/stop` 會中止定位，但**保留目前推估位置**（不重置），故下次按塔頂／地板會從該處繼續。PS4 右搖桿接管亦屬手動操作，會重置為塔頂。
+  - 堆塔／送上去序列呼叫 `elevatorWebHoldUp/Down()` 時不重置虚拟位置，序列行為完全不變；若序列介入正在進行的自動定位，只取消定位並保留推估值。
+  - 舊路由 `/elev-ladder`、`/elev-up`、`/elev-down` 仍為已移除狀態。
+- PS4 與 Web 透過 `elevatorSource`（0=NONE, 1=WEB, 2=PS4）仲裁：Web 來源不會被已連線且位於死區的 PS4 右搖桿誤停；PS4 右搖桿可接管 Web 按住／自動定位中的電梯。
+- **Serial 診斷**：`elevator.cpp` 在來源/方向/幅度改變、自動定位開始/抵達/取消、虚拟位置重置或停止時印 `[ELEV]` 前綴訊息；僅狀態改變時列印（除 PWM 輸出節流 150ms），不影響主迴圈反應速度。
 
 ### 7.5 伺服馬達 C（左右移動）
 
@@ -364,13 +374,13 @@ right = right * fixedSpeed / maxValue;
   - 任一模式進行中再按任一按鈕，都會先釋放前一次序列持有的電梯，再依新模式從頭開始；未知模式值一律當作完整堆塔。
 - 順序（每一步完成才進入下一步）：
   1. `triggerServoA(source)`伺服 A 旋轉一次（0° → 130° → 0°，與既有「旋轉 A」完全相同），以 `isServoABusy()` 等待真正結束，另有 `STACK_SERVO_A_TIMEOUT_MS` 安全上限避免卡死。
-  2. `elevatorWebHoldUp()` 電梯上升 `STACK_ELEVATOR_UP_MS`（預設 1500ms），到時 `elevatorStop()`；此步驟為兩模式的分流判定點（UP_ONLY 至此結束，FULL 續行步驟 3）。
+  2. `elevatorWebHoldUp()` 電梯上升 `STACK_ELEVATOR_UP_MS`（＝`ELEVATOR_RUN_TIME_MS`，預設 2000ms），到時 `elevatorStop()`；此步驟為兩模式的分流判定點（UP_ONLY 至此結束，FULL 續行步驟 3）。
   3.（僅堆塔）`servoMoveRight(source)` 伺服 C 右移（與既有「右移」完全相同），停留 `STACK_SERVO_C_HOLD_MS`（預設 800ms）讓機構到位。
-  4.（僅堆塔）`elevatorWebHoldDown()` 電梯下降 `STACK_ELEVATOR_DOWN_MS`（預設 1500ms），到時 `elevatorStop()`。
+  4.（僅堆塔）`elevatorWebHoldDown()` 電梯下降 `STACK_ELEVATOR_DOWN_MS`（＝`ELEVATOR_RUN_TIME_MS`，預設 2000ms），到時 `elevatorStop()`。
   5.（僅堆塔）`servoMoveLeft(source)` 伺服 C 左移（與既有「左移」完全相同），停留 `STACK_SERVO_C_HOLD_MS`（預設 800ms）後回到 IDLE。此步驟不驅動電梯，故不影響電梯來源仲裁。
 - 電梯使用既有 Web 來源 API（來源碼 1），因此 PS4 右搖桿的接管／死區仲裁語意不變。若序列進行中電梯來源被外部改變（PS4 接管或手動停止），序列會中止且**不再干涉**已經由外部控制的電梯。
 - `updateStack()` 由 `updateController()` 每圈呼叫（放在 `updateServo()` / `updateServoC()` 之後）；計時一律用 `(long)(millis() - at)` 寫法，可跨越 `millis()` 溢位。
-- 不改變車輪、門、伺服 A/C 既有的控制語義；序列只在自己的狀態機內呼叫既有 API。「送上去」與「堆塔」使用同一個 `STACK_ELEVATOR_UP_MS`，不另增參數。所有時間為**未硬體驗證**的預設值，請依實機調整 `config.h`。
+- 不改變車輪、門、伺服 A/C 既有的控制語義；序列只在自己的狀態機內呼叫既有 API。「送上去」與「堆塔」的升降時間皆沿用 `ELEVATOR_RUN_TIME_MS`（即塔頂↔地板全程時間），不另增參數；序列本身不更新虚拟位置，但其升降動作對應塔頂／地板。所有時間為**未硬體驗證**的預設值，請依實機調整 `config.h`。
 
 ### 7.3 驅動器注意
 
@@ -403,7 +413,8 @@ right = right * fixedSpeed / maxValue;
 - [x] ADC/PWM 8-bit (`analogWriteResolution(8)`)。
 - [x] 伺服馬達 A 旋轉序列（Web `/servo-a` + PS4 Cross）：0° → 130° → 0°，每段 500ms，結束停在 0°。
 - [x] 伺服馬達 A 強制 90°（Web `/servo-a-90`）：移到 90° 後固定，與旋轉序列互相中斷。
-- [x] 電梯直接控制：Web「塔頂／地板」按住持續升降、放開即停；PS4 右搖桿手動升降、回死區停；無虛擬位置／軟限位（未硬體驗證）。
+- [x] 電梯手動升降：Web「上升／下降」按住持續升降、放開即停；PS4 右搖桿手動升降、回死區停（未硬體驗證）。
+- [x] 電梯虛擬位置（初始塔頂，假設速度穩定）與 Web「塔頂／地板」單擊自動定位：抵達即停；手動升降重置虛擬位置為塔頂（未硬體驗證）。
 - [x] 伺服馬達 C 左右移動：Web `/servo-c-left` `/servo-c-right` 與頁面「左移/右移」按鈕；PS4 D-pad 左/右邊緣觸發；移到端點後自動回到 `SERVO_C_FORCE_ANGLE`（未硬體驗證）。
 - [x] 伺服馬達 C 強制中間（Web `/servo-c-90`）：移到 `SERVO_C_FORCE_ANGLE` 後固定，中斷進行中的自我測試／校准序列並取消待執行的自動回中（未硬體驗證）。
 - [x] 伺服馬達 C 自我測試：Web `/servo-c-test` 與頁面「左右測試」按鈕，序列埠逐步印出角度與脉寬（µs），用於區分角度/訊號/供電故障。
@@ -411,7 +422,8 @@ right = right * fixedSpeed / maxValue;
 ---
 ## 9. 目前尚未完成的功能
 
-- [ ] 電梯直接控制的實機驗證（按住升降、放開停止、Web/PS4 接管、GPIO25/26 輸出）（未硬體驗證）。
+- [ ] 電梯手動升降的實機驗證（按住升降、放開停止、Web/PS4 接管、GPIO25/26 輸出）（未硬體驗證）。
+- [ ] 電梯虛擬位置與「塔頂／地板」自動定位的實機驗證（調整 `ELEVATOR_RUN_TIME_MS` 使時間位置與機構一致）（未硬體驗證）。
 - [ ] 伺服馬達 A 實機驗證（pin、角度、PWM 資源冲突）。
 - [ ] 伺服馬達 C（左右移動）實機驗證（pin 13、脉寬端點 600/2400us、與 A/B 的 PWM 資源）；需完成校准使左↔右實際行程達 180°。
 - [ ] 馬達編碼器/RPM 量測。
@@ -448,8 +460,11 @@ constexpr unsigned int MOTOR_PWM_FREQUENCY_HZ = 20000;
 
 constexpr int ELEVATOR_IN1 = 25;
 constexpr int ELEVATOR_IN2 = 26;
-constexpr int ELEVATOR_SPEED = 255;
-constexpr int ELEVATOR_HOLD_SPEED = 100;   // 「電梯維持」慢速上升 PWM（未驗證）
+constexpr int ELEVATOR_SPEED = 220;
+constexpr int ELEVATOR_HOLD_SPEED = 250;   // 「電梯維持」慢速上升 PWM（未驗證）
+constexpr unsigned long ELEVATOR_RUN_TIME_MS = 2000;  // 虛擬位置：地板↔塔頂全程時間（未驗證）
+constexpr unsigned long STACK_ELEVATOR_UP_MS = ELEVATOR_RUN_TIME_MS;    // 堆塔／送上去上升
+constexpr unsigned long STACK_ELEVATOR_DOWN_MS = ELEVATOR_RUN_TIME_MS;  // 堆塔下降
 
 constexpr int SERVO_A_PIN = 32;
 constexpr int SERVO_A_HOME_ANGLE = 0;
@@ -535,18 +550,22 @@ int getServoCAngle();                 // 目前角度，開機預設為左側角
 
 `servoMoveLeft/Right()` 只「武裝」回中計時，實際回到 `SERVO_C_FORCE_ANGLE` 由 `updateServoC()` 在 `SERVO_C_RETURN_HOLD_MS` 後執行（非阻塞）。若期間呼叫 `forceServoC90()`／`servoCTest()`／`servoCCalibration()`，回中即被取消。
 
-### 10.7 elevator 模組 API（直接控制）
+### 10.7 elevator 模組 API（手動升降 + 虛擬位置自動定位）
 
 ```cpp
 void initElevator();
-void elevatorSetUp(int speed);        // PS4 右搖桿上升（PWM = speed）
-void elevatorSetDown(int speed);      // PS4 右搖桿下降
-void elevatorWebHoldUp();             // Web 按住上升（PWM = ELEVATOR_SPEED）
-void elevatorWebHoldDown();           // Web 按住下降（同時解除「電梯維持」）
+void elevatorSetUp(int speed);        // PS4 右搖桿上升（PWM = speed），重置虛擬位置為塔頂
+void elevatorSetDown(int speed);      // PS4 右搖桿下降，重置虛擬位置為塔頂
+void elevatorWebHoldUp();             // Web「上升」按住（PWM = ELEVATOR_SPEED）
+void elevatorWebHoldDown();           // Web「下降」按住（同時解除「電梯維持」）
 void elevatorWebHoldLatch();          // Web「電梯維持」：慢速上升閂鎖（ELEVATOR_HOLD_SPEED）
-void elevatorStop();                  // 立即停止（優先權最高，同時解除「電梯維持」）
-void updateElevator();                // 空函式，保留供既有呼叫
+void elevatorMoveToTop();             // Web「塔頂」：自動上升直到虛擬位置到塔頂後停止
+void elevatorMoveToFloor();           // Web「地板」：自動下降直到虛擬位置到地板後停止
+void elevatorResetVirtualPositionToTop(); // 手動升降時取消自動定位並重置虛擬位置為塔頂
+void elevatorStop();                  // 立即停止（解除閂鎖與自動定位；自動定位中停止保留推估值）
+void updateElevator();                // 非阻塞推進自動定位，由 updateController() 每圈呼叫
 int  getElevatorSource();             // 0=NONE, 1=WEB, 2=PS4
+unsigned long getElevatorVirtualPositionMs(); // 0=地板, ELEVATOR_RUN_TIME_MS=塔頂
 ```
 
 ### 10.8 servo 模組 API（伺服 A）
@@ -574,7 +593,8 @@ void updateStack();                   // 由 updateController() 每圈呼叫，�
 ## 11. 已知問題及注意事項
 
 - 「定速」為固定 PWM，不是 RPM 定速；要維持實際轉速需要編碼器與 PID。
-- 電梯為直接控制，沒有位置回饋與軟限位：按住不放會持續運轉到底（可能頂到機構），需由操作者放開或按「停止」；無過電流/堵轉保護。
+- 電梯手動升降為直接控制，沒有位置回饋與軟限位：按住不放會持續運轉到底（可能頂到機構），需由操作者放開或按「停止」；無過電流/堵轉保護。
+- 虛擬位置以時間推算（`ELEVATOR_RUN_TIME_MS`），不是實體回饋：速度不穩、堵轉或中途停止都可能造成與機構位置偏差；每次手動升降都以「已回到塔頂」假設重置。堆塔／送上去序列不更新虛擬位置。
 - 停止為 coast，不是 brake。
 - Web 使用 GET route，重新整理會重送指令。
 - Web 無認證，同網段可控制。
@@ -1187,6 +1207,27 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
 - 安全性說明：未變更車輪、電梯、門、伺服 A 的任何控制語義或仲裁；伺服 C 只寫入自己的 `Servo` 物件，角度仍 `constrain` 到設定範圍、脉寬仍 `constrain` 到 500~2500us。未 attach 成功時不武裝回中。
 - 編譯及測試結果：`arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 --build-path <獨立暫存路徑>` 成功（`EXIT_CODE=0`，無錯誤輸出）。Flash 1,181,801 / 1,310,720 bytes（約 90%）；RAM 106,844 / 327,680 bytes（約 32%）。另以 `--warnings default` 獨立複驗亦通過（`EXIT_CODE=0`，無警告／錯誤）。未做實機燒錄與伺服 C 測試。
 - 尚未完成的事項：實機驗證 800ms 是否足夠讓伺服走到端點再回中；不足時調整 `SERVO_C_RETURN_HOLD_MS`（若堆塔機構也需同步，一併評估 `STACK_SERVO_C_HOLD_MS`）。其餘同第 9 節。
+
+---
+
+### 13.23 2026-12-04 — 電梯虛擬位置與「塔頂／地板」自動定位按鈕
+
+- 需求：新增電梯虚拟位置（假設運轉速度穩定，初始在塔頂）；原按住上升／下降兩鍵改名「上升／下降」；新增「塔頂／地板」兩鍵，按一次即依虚拟位置自動運轉到定位；按「上升／下降／電梯維持」等其他升降鍵則重置虚拟位置到塔頂（假設操作者已手動回到塔頂才再用自動定位，避免機構位置與時間位置不一致）。
+- 修改的檔案：`config.h`、`elevator.h`、`elevator.cpp`、`web.cpp`、`README.md`
+- 新增或修改的 GPIO：無（`ELEVATOR_IN1=25`、`ELEVATOR_IN2=26` 不變）。
+- 新增的控制參數：`ELEVATOR_RUN_TIME_MS = 2000`（虚拟位置地板↔塔頂全程時間，**未硬體驗證**；請依實機全程時間調整）；`ELEVATOR_SPEED` 由 255 調整為 220；`STACK_ELEVATOR_UP_MS`／`STACK_ELEVATOR_DOWN_MS` 不再各自硬編 1500，改為一同沿用 `ELEVATOR_RUN_TIME_MS`（堆塔上升＝塔頂、下降＝地板，共用同一全程時間）。另修正 README 舊記載的 `ELEVATOR_HOLD_SPEED = 100` 與程式不符（實際為 250，本次未改程式值）。
+- 實作方式：
+  - `elevator.cpp` 新增 `elevPosMs`（0=地板、`ELEVATOR_RUN_TIME_MS`=塔頂，開機=塔頂）與自動定位狀態機（`elevAutoMoveActive/TargetMs/Dir/StartTimeMs/StartPosMs`）。`refreshElevVirtualPosition()` 以 `(long)(now - start) * dir` 線性推算並 clamp，可跨越 `millis()` 溢位；`updateElevator()` 每圈推進，抵達時精確落在目標並 `elevatorStop()`。
+  - 新增公開 API：`elevatorMoveToTop()`／`elevatorMoveToFloor()`（Web 單鍵自動定位）、`elevatorResetVirtualPositionToTop()`（取消自動定位＋重置塔頂）、`getElevatorVirtualPositionMs()`（診斷用）。
+  - 新增純輸出 helper `setElevatorOutput()`（含 label 記錄），手動 `setElevatorManual()` 與自動定位共用；`setElevatorManual()` 只取消自動定位並保留推估值，**不重置**虚拟位置。
+  - 重置來源：Web `/elev-top-hold`（上升）、`/elev-floor-hold`（下降）、`/elev-hold`（電梯維持）handler 先呼叫重置；PS4 `elevatorSetUp/Down()` 內部呼叫重置。手動按鈕按住時每圈呼叫，重置訊息去重避免刷屏。
+  - 停止語意（經使用者確認）：在自動定位中按「停止」或 `/stop` 會中止定位但**保留目前推估值**，故下次按塔頂／地板會從該處繼續；不同於手動升降的一律重置塔頂。
+  - 已達目標再按同一目標鍵（含重複連點、或先按「電梯維持」後按「塔頂」）：提前返回前先 `releaseElevHoldLatch("自動定位")`，且若馬達仍在輸出（`elevSpeed != 0`）呼叫 `elevatorStop()`，避免取消自動定位後無人關閉馬達、或閂鎖未解除。
+  - `web.cpp`：按住鍵標籤改為「上升／下降」（`data-cmd` 仍為 `/elev-top-hold`／`/elev-floor-hold`，`data-release="/elev-stop"` 不變）；新增青色 `.goto-btn`「塔頂／地板」一般點擊鍵與 `/elev-top`／`/elev-floor` 路由；更新頁面說明。無新增動態 token，`getHTML()` cache key 維持 mode/speed/status 不變。
+- 安全性說明：未變更車輪、門、伺服 A/C、堆塔／送上去序列的任何控制語義或仲裁。堆塔／送上去仍呼叫 `elevatorWebHoldUp/Down()`，不重置虚拟位置；若序列介入進行中的自動定位，只取消定位並保留推估值。PS4 右搖桿仲裁（Web/自動來源不被死區誤停、搖桿可接管）維持原樣。
+- 獨立複查：以 subagent 唯讀審查 diff，發現並修正兩個邊界問題（已達目標提前返回未停馬達、未解除閂鎖）；其餘檢查（printf 格式、宣告一致性、溢位、路由、cache、仲裁）皆通過。
+- 編譯及測試結果：`arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 --build-path <獨立暫存路徑> --warnings default` 成功（`EXIT_CODE=0`，無警告／錯誤）。修正邊界問題前 Flash 1,183,693 / 1,310,720 bytes（約 90%）、RAM 106,860 / 327,680 bytes（約 32%）；修正後已再次編譯確認。未做實機燒錄與電梯測試。
+- 尚未完成的事項：實機驗證虚拟位置全程時間（`ELEVATOR_RUN_TIME_MS`）與機構實際行程一致；驗證「塔頂／地板」自動定位抵達停止、手動重置、停止保留位置、PS4 接管與堆塔序列不受影響。其餘同第 9 節。
 
 ---
 

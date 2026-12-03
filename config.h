@@ -32,11 +32,16 @@ constexpr unsigned int MOTOR_PWM_FREQUENCY_HZ = 20000;
 // 以下 GPIO 為預設值，請依實際接線修改
 constexpr int ELEVATOR_IN1 = 25;
 constexpr int ELEVATOR_IN2 = 26;
-constexpr int ELEVATOR_SPEED = 255;           // Web 按住升降的 PWM 0~255，待驗證
+constexpr int ELEVATOR_SPEED = 220;           // Web 按住升降的 PWM 0~255，待驗證
 // 「電梯維持」按鈕的慢速上升 PWM（按一次即持續上升，放開也維持；
-// 直到按「地板」下降或「停止」才解除）。若實機速度太快，調低此值（0~255）。
+// 直到按「下降」或「停止」才解除）。若實機速度太快，調低此值（0~255）。
 constexpr int ELEVATOR_HOLD_SPEED = 250;      // 電梯維持的慢速上升 PWM 0~255，待驗證
-// 電梯為直接控制：按住即運轉、放開即停，不設虛擬位置或軟限位。
+// 電梯虛擬位置：地板↔塔頂完整行程的推估時間（毫秒）。假設運轉速度穩定，
+// 以時間線性推算位置；0 = 地板，ELEVATOR_RUN_TIME_MS = 塔頂。
+// 開機與任何手動升降（上升／下降／電梯維持／PS4 右搖桿）後一律重置為塔頂，
+// 即假設操作者已手動回到塔頂才再次使用「塔頂／地板」自動定位按鈕。
+// 無位置回饋，此值為待硬體驗證的預設值，請依實機全程時間調整。
+constexpr unsigned long ELEVATOR_RUN_TIME_MS = 2000;
 
 // ==================== 伺服馬達 A(掃把) ====================
 // 注意：以下 GPIO 與角度/時間皆為預設值，尚未硬體驗證，請依實際接線修改。
@@ -85,8 +90,8 @@ constexpr unsigned long SERVO_C_CAL_STEP_MS = 1500;
 // ==================== 堆塔序列（Web「堆塔」按鈕） ====================
 // 順序：伺服 A 旋轉一次 → 電梯上升 → 伺服 C 右移 → 電梯下降 → 停止電梯 → 伺服 C 左移。
 // 系統沒有位置回饋，以下時間皆為待硬體驗證的預設值，請依實機機構調整。
-constexpr unsigned long STACK_ELEVATOR_UP_MS = 1500;    // 電梯上升運轉時間
-constexpr unsigned long STACK_ELEVATOR_DOWN_MS = 1500;  // 電梯下降運轉時間
+constexpr unsigned long STACK_ELEVATOR_UP_MS = ELEVATOR_RUN_TIME_MS;    // 電梯上升運轉時間
+constexpr unsigned long STACK_ELEVATOR_DOWN_MS = ELEVATOR_RUN_TIME_MS;  // 電梯下降運轉時間
 constexpr unsigned long STACK_SERVO_C_HOLD_MS = 800;    // 伺服 C 右移／左移後停留，讓伺服轉到位
 
 // 等待伺服 A 旋轉序列完成的安全上限（正常為 2 × SERVO_A_HOLD_TIME_MS）。
