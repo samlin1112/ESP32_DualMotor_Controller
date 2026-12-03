@@ -6,9 +6,10 @@
 #include "servo_c.h"
 #include "stack.h"
 
-// ==================== 堆塔序列 ====================
+// ==================== 自動序列（堆塔／送上去） ====================
 // 非阻塞狀態機，每一步都由 updateStack() 在 main loop 中推進。
 // HTTP handler 只會呼叫 stackStart()，絕不在此等待或 delay()。
+// 兩種模式共用前兩步驟；「送上去」在電梯上升結束後即停止並回到 IDLE。
 
 // elevator.h 的來源編碼：0=NONE, 1=WEB, 2=PS4。
 // 序列使用「Web 按住」API 驅動電梯，讓既有仲裁規則保持不變：
@@ -24,6 +25,7 @@ enum StackState {
 };
 
 static StackState stackState = STACK_IDLE;
+static StackMode stackMode = STACK_MODE_FULL;
 static int stackSource = 0;
 static unsigned long stackStepAt = 0;
 
@@ -43,15 +45,27 @@ static bool elevatorTakenOver() {
 
 static void finishStack() {
   stackState = STACK_IDLE;
+  stackMode = STACK_MODE_FULL;   // 回到預設，避免下一筆未帶模式的呼叫沿用舊模式
   stackSource = 0;
 }
 
-void stackStart(int source) {
+// 診斷用：目前序列名稱與總步驟數。
+static const char* stackName() {
+  return (stackMode == STACK_MODE_UP_ONLY) ? "送上去" : "堆塔";
+}
+
+static int stackTotalSteps() {
+  return (stackMode == STACK_MODE_UP_ONLY) ? 2 : 4;
+}
+
+void stackStart(int source, StackMode mode) {
   // 重新啟動：先釋放前一次序列可能持有的電梯，再從頭開始。
   if (stackState != STACK_IDLE) {
     stopOwnElevator();
   }
 
+  // 未知的列舉值一律當作完整「堆塔」，避免異常模式造成流程錯亂。
+  stackMode = (mode == STACK_MODE_UP_ONLY) ? STACK_MODE_UP_ONLY : STACK_MODE_FULL;
   stackSource = source;
   stackStepAt = millis();
   stackState = STACK_STEP_SERVO_A;
@@ -60,7 +74,8 @@ void stackStart(int source) {
   // 由 updateStack() 等待 servo.cpp 的序列真正結束後才進入下一步。
   triggerServoA(source);
 
-  Serial.printf("[STACK] 開始（source=%d）：步驟 1/4 伺服 A 旋轉。\n", source);
+  Serial.printf("[STACK] %s 開始（source=%d）：步驟 1/%d 伺服 A 旋轉。\n",
+                stackName(), source, stackTotalSteps());
 }
 
 void updateStack() {
@@ -81,8 +96,8 @@ void updateStack() {
       elevatorWebHoldUp();
       stackState = STACK_STEP_ELEV_UP;
       stackStepAt = now;
-      Serial.printf("[STACK] 步驟 2/4：電梯上升 %lu ms。\n",
-                    STACK_ELEVATOR_UP_MS);
+      Serial.printf("[STACK] %s 步驟 2/%d：電梯上升 %lu ms。\n",
+                    stackName(), stackTotalSteps(), STACK_ELEVATOR_UP_MS);
       break;
 
     case STACK_STEP_ELEV_UP:
@@ -94,12 +109,20 @@ void updateStack() {
       if ((long)(now - stackStepAt) < (long)STACK_ELEVATOR_UP_MS) return;
 
       elevatorStop();
+
+      // 「送上去」只做到電梯上升為止：停止後直接結束，不執行右移與下降。
+      if (stackMode == STACK_MODE_UP_ONLY) {
+        Serial.printf("[STACK] %s 完成，電梯已停止。\n", stackName());
+        finishStack();
+        return;
+      }
+
       // 步驟 3：伺服馬達 C 右移。
       servoMoveRight(stackSource);
       stackState = STACK_STEP_SERVO_C;
       stackStepAt = now;
-      Serial.printf("[STACK] 步驟 3/4：伺服 C 右移，停留 %lu ms。\n",
-                    STACK_SERVO_C_HOLD_MS);
+      Serial.printf("[STACK] %s 步驟 3/4：伺服 C 右移，停留 %lu ms。\n",
+                    stackName(), STACK_SERVO_C_HOLD_MS);
       break;
 
     case STACK_STEP_SERVO_C:
@@ -110,8 +133,8 @@ void updateStack() {
       elevatorWebHoldDown();
       stackState = STACK_STEP_ELEV_DOWN;
       stackStepAt = now;
-      Serial.printf("[STACK] 步驟 4/4：電梯下降 %lu ms。\n",
-                    STACK_ELEVATOR_DOWN_MS);
+      Serial.printf("[STACK] %s 步驟 4/4：電梯下降 %lu ms。\n",
+                    stackName(), STACK_ELEVATOR_DOWN_MS);
       break;
 
     case STACK_STEP_ELEV_DOWN:
@@ -123,8 +146,8 @@ void updateStack() {
       if ((long)(now - stackStepAt) < (long)STACK_ELEVATOR_DOWN_MS) return;
 
       elevatorStop();
+      Serial.printf("[STACK] %s 完成，電梯已停止。\n", stackName());
       finishStack();
-      Serial.println("[STACK] 序列完成，電梯已停止。");
       break;
 
     default:
