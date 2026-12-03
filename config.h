@@ -69,7 +69,7 @@ constexpr int SERVO_C_RIGHT_PULSE_US = 2400;       // 「右」實際脉寬（us
 
 constexpr int SERVO_C_LEFT_ANGLE = 0;              // 「左」邏輯角度
 constexpr int SERVO_C_RIGHT_ANGLE = 110;           // 「右」邏輯角度（與左相差 110°）
-constexpr int SERVO_C_FORCE_ANGLE = 50;            // 「強制 90°」按鈕的固定角度（按到為止不自動復原）
+constexpr int SERVO_C_FORCE_ANGLE = 60;            // 「強制 90°」按鈕的固定角度（按到為止不自動復原）
 
 // 脉寬校准序列：非阻塞，每個脉寬停留 SERVO_C_CAL_STEP_MS，肉眼量出實際行程後回填端點。
 constexpr int SERVO_C_CAL_PULSES_US[] = {600, 900, 1200, 1500, 1800, 2100, 2400};
