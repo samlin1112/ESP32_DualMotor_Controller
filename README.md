@@ -20,8 +20,8 @@
 - 目前 **沒有** 編碼器、PID、RPM 閉迴路速度控制；所謂「定速」為固定 PWM。
 - 伺服馬達 A（掃把）：Web「旋轉 A」執行 0°→130°→0°（每段 500ms，結束停在 0°），Web「強制 90°」移到 90° 後固定；PS4 Cross 鈕觸發同一旋轉序列。兩指令互相中斷。
 - 已新增伺服馬達 C「左右移動」控制（Web 左移/右移按鈕 + PS4 十字鍵 D-pad 左/右），按左移到固定角度、按右移到固定角度，到角後維持；Web 另有「強制 90°」按鈕，移到 90° 後固定，直到下一次指令。
-- 已新增 Web「堆塔」自動序列（`/stack`，非阻塞）：伺服 A 旋轉一次 → 電梯上升 → 伺服 C 右移 → 電梯下降 → 停止電梯；各段時間在 `config.h` 的 `STACK_*_MS` 調整。
-- 已新增 Web「送上去」自動序列（`/send-up`，非阻塞）：伺服 A 旋轉一次 → 電梯上升 → 停止電梯；與「堆塔」共用同一狀態機，不執行右移與下降。
+- 已新增 Web「堆塔」自動序列（`/stack`，非阻塞）：伺服 A 旋轉一次 → 電梯上升 → 伺服 C 右移 → 電梯下降 → 停止電梯 → 伺服 C 左移；各段時間在 `config.h` 的 `STACK_*_MS` 調整。
+- 已新增 Web「送上去」自動序列（`/send-up`，非阻塞）：伺服 A 旋轉一次 → 電梯上升 → 停止電梯；與「堆塔」共用同一狀態機，不執行伺服 C 右移／左移與電梯下降。
 - 腳位/角度/時間為待硬體驗證的預設值，請依實際接線與 `config.h` 調整。
 
 Git：
@@ -159,7 +159,7 @@ ESP32_DualMotor_Controller/
 | GET | `/servo-c-90` | 伺服馬達 C 強制移到 90° 並固定，直到下一次指令 |
 | GET | `/servo-c-test` | 伺服馬達 C 自我測試：90° → 左 → 右 → 90°（每步 1.5 秒，非阻塞） |
 | GET | `/servo-c-cal` | 伺服馬達 C 脉寬校准：600/900/1200/1500/1800/2100/2400us 逐段輸出（每步 1.5 秒，非阻塞） |
-| GET | `/stack` | 堆塔序列：伺服 A 旋轉 → 電梯上升 → 伺服 C 右移 → 電梯下降 → 停止（非阻塞，由 `updateStack()` 推進） |
+| GET | `/stack` | 堆塔序列：伺服 A 旋轉 → 電梯上升 → 伺服 C 右移 → 電梯下降 → 停止 → 伺服 C 左移（非阻塞，由 `updateStack()` 推進） |
 | GET | `/send-up` | 送上去序列：伺服 A 旋轉 → 電梯上升 → 停止（只做前兩步驟，共用 `updateStack()`） |
 
 ### 4.4 控制資料流（Web）
@@ -357,14 +357,15 @@ right = right * fixedSpeed / maxValue;
 
 - `stack.h` / `stack.cpp`：獨立的非阻塞狀態機，**不**在 HTTP handler 使用 `delay()`，避免阻塞 PS4／Web／Wi-Fi 與其他伺服序列。
 - 兩種模式共用同一狀態機，只有結尾不同：
-  - `STACK_MODE_FULL`（堆塔，橘色按鈕 `/stack`）：完整四步驟。`stackStart(1)` 的預設模式，既有呼叫不需改變。
-  - `STACK_MODE_UP_ONLY`（送上去，青色按鈕 `/send-up`）：只做前兩步驟，電梯上升結束即 `elevatorStop()` 並回到 IDLE，**不**執行伺服 C 右移與電梯下降。
+  - `STACK_MODE_FULL`（堆塔，橘色按鈕 `/stack`）：完整五步驟。`stackStart(1)` 的預設模式，既有呼叫不需改變。
+  - `STACK_MODE_UP_ONLY`（送上去，青色按鈕 `/send-up`）：只做前兩步驟，電梯上升結束即 `elevatorStop()` 並回到 IDLE，**不**執行伺服 C 右移／左移與電梯下降。
   - 任一模式進行中再按任一按鈕，都會先釋放前一次序列持有的電梯，再依新模式從頭開始；未知模式值一律當作完整堆塔。
 - 順序（每一步完成才進入下一步）：
   1. `triggerServoA(source)`伺服 A 旋轉一次（0° → 130° → 0°，與既有「旋轉 A」完全相同），以 `isServoABusy()` 等待真正結束，另有 `STACK_SERVO_A_TIMEOUT_MS` 安全上限避免卡死。
-  2. `elevatorWebHoldUp()` 電梯上升 `STACK_ELEVATOR_UP_MS`（預設 1500ms），到時 `elevatorStop()`；此步驟為兩模式的共同結尾判定點。
+  2. `elevatorWebHoldUp()` 電梯上升 `STACK_ELEVATOR_UP_MS`（預設 1500ms），到時 `elevatorStop()`；此步驟為兩模式的分流判定點（UP_ONLY 至此結束，FULL 續行步驟 3）。
   3.（僅堆塔）`servoMoveRight(source)` 伺服 C 右移（與既有「右移」完全相同），停留 `STACK_SERVO_C_HOLD_MS`（預設 800ms）讓機構到位。
-  4.（僅堆塔）`elevatorWebHoldDown()` 電梯下降 `STACK_ELEVATOR_DOWN_MS`（預設 1500ms），到時 `elevatorStop()` 並回到 IDLE。
+  4.（僅堆塔）`elevatorWebHoldDown()` 電梯下降 `STACK_ELEVATOR_DOWN_MS`（預設 1500ms），到時 `elevatorStop()`。
+  5.（僅堆塔）`servoMoveLeft(source)` 伺服 C 左移（與既有「左移」完全相同），停留 `STACK_SERVO_C_HOLD_MS`（預設 800ms）後回到 IDLE。此步驟不驅動電梯，故不影響電梯來源仲裁。
 - 電梯使用既有 Web 來源 API（來源碼 1），因此 PS4 右搖桿的接管／死區仲裁語意不變。若序列進行中電梯來源被外部改變（PS4 接管或手動停止），序列會中止且**不再干涉**已經由外部控制的電梯。
 - `updateStack()` 由 `updateController()` 每圈呼叫（放在 `updateServo()` / `updateServoC()` 之後）；計時一律用 `(long)(millis() - at)` 寫法，可跨越 `millis()` 溢位。
 - 不改變車輪、門、伺服 A/C 既有的控制語義；序列只在自己的狀態機內呼叫既有 API。「送上去」與「堆塔」使用同一個 `STACK_ELEVATOR_UP_MS`，不另增參數。所有時間為**未硬體驗證**的預設值，請依實機調整 `config.h`。
@@ -559,7 +560,7 @@ bool isServoABusy();                  // 旋轉序列進行中才為 true
 enum StackMode { STACK_MODE_FULL, STACK_MODE_UP_ONLY };
 void stackStart(int source = 0, StackMode mode = STACK_MODE_FULL);
     // 1 = Web；啟動/重新啟動非阻塞序列
-    // FULL = 堆塔（四步驟，預設）；UP_ONLY = 送上去（兩步驟）
+    // FULL = 堆塔（五步驟，預設）；UP_ONLY = 送上去（兩步驟）
 void updateStack();                   // 由 updateController() 每圈呼叫，推進序列
 ```
 
@@ -1142,6 +1143,26 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
   - 未做實機燒錄與伺服 C「強制 90°」測試。
 - 尚未完成的事項：
   - 實機驗證 90° 對應的實際脉寬與機構位置；若位置不符，調整 `config.h` 的 `SERVO_C_FORCE_ANGLE`。
+  - 其餘同第 9 節。
+
+### 13.21 2026-12-03 — 堆塔自動序列末段新增伺服馬達 C 左移
+
+- 需求：在既有 Web「堆塔」自動序列的最後新增一步，讓伺服馬達 C 左移；「送上去」維持原兩步驟，不新增此動作。
+- 修改的檔案：`stack.cpp`、`stack.h`、`config.h`（僅註解）、`web.cpp`（頁面說明／註解）、`README.md`
+- 新增或修改的 GPIO 與控制參數：無。左移停留時間沿用既有 `STACK_SERVO_C_HOLD_MS = 800`，不新增重複設定。
+- 實作方式：
+  - `stack.cpp` 新增第五態 `STACK_STEP_SERVO_C_LEFT`；在「電梯下降計時結束並 `elevatorStop()`」之後呼叫既有 `servoMoveLeft(stackSource)`，停留 `STACK_SERVO_C_HOLD_MS`（使用可跨越 `millis()` 溢位的 `(long)(now - at)` 寫法）後 `finishStack()`。
+  - `stackTotalSteps()` 的 FULL 模式由 4 改為 5（UP_ONLY 仍為 2）；Serial 步驟 3/4、4/4 改為 3/5、4/5，新增 5/5 與完成訊息。
+  - 新步驟不驅動電梯，故不做 `elevatorTakenOver()` 檢查；`stopOwnElevator()` 亦僅在電梯運轉態動作，重新啟動行為不變。
+  - `UP_ONLY` 在步驟 2 結束的原有分流完全不變，仍不執行伺服 C 右移／左移與電梯下降。
+- 安全性說明：未變更車輪、電梯、伺服 A/C、門的任何既有控制語義或仲裁；新步驟只呼叫既有公開 `servoMoveLeft()`，與原本右移步驟對稱。另一獨立複查（subagent）已確認兩模式流程、計時、仲裁與格式字串皆正確，無遺漏的 live 文件或舊引用。
+- 編譯及測試結果：
+  - `arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 --build-path <獨立暫存路徑>` 成功（EXIT_CODE=0，無錯誤輸出）。
+  - Flash 1,181,149 / 1,310,720 bytes（約 90%）；RAM 106,836 / 327,680 bytes（約 32%，與修改前相同，未新增全域狀態）。
+  - build 輸出置於獨立暫存路徑，未於專案根目錄產生 `build/`。
+  - 未做實機燒錄與堆塔序列測試。
+- 尚未完成的事項：
+  - 實機驗證新增的左移停留時間是否足夠；不足時調整 `config.h` 的 `STACK_SERVO_C_HOLD_MS`（同時影響右移停留）。
   - 其餘同第 9 節。
 
 ---

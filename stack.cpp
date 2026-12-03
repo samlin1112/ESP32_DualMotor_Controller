@@ -21,7 +21,8 @@ enum StackState {
   STACK_STEP_SERVO_A,      // 步驟 1：等待伺服 A 旋轉序列完成
   STACK_STEP_ELEV_UP,      // 步驟 2：電梯上升計時中
   STACK_STEP_SERVO_C,      // 步驟 3：伺服 C 右移後的停留計時
-  STACK_STEP_ELEV_DOWN     // 步驟 4：電梯下降計時中
+  STACK_STEP_ELEV_DOWN,    // 步驟 4：電梯下降計時中
+  STACK_STEP_SERVO_C_LEFT  // 步驟 5：伺服 C 左移後的停留計時
 };
 
 static StackState stackState = STACK_IDLE;
@@ -55,7 +56,7 @@ static const char* stackName() {
 }
 
 static int stackTotalSteps() {
-  return (stackMode == STACK_MODE_UP_ONLY) ? 2 : 4;
+  return (stackMode == STACK_MODE_UP_ONLY) ? 2 : 5;
 }
 
 void stackStart(int source, StackMode mode) {
@@ -110,7 +111,7 @@ void updateStack() {
 
       elevatorStop();
 
-      // 「送上去」只做到電梯上升為止：停止後直接結束，不執行右移與下降。
+      // 「送上去」只做到電梯上升為止：停止後直接結束，不執行伺服 C 右移／左移與電梯下降。
       if (stackMode == STACK_MODE_UP_ONLY) {
         Serial.printf("[STACK] %s 完成，電梯已停止。\n", stackName());
         finishStack();
@@ -121,7 +122,7 @@ void updateStack() {
       servoMoveRight(stackSource);
       stackState = STACK_STEP_SERVO_C;
       stackStepAt = now;
-      Serial.printf("[STACK] %s 步驟 3/4：伺服 C 右移，停留 %lu ms。\n",
+      Serial.printf("[STACK] %s 步驟 3/5：伺服 C 右移，停留 %lu ms。\n",
                     stackName(), STACK_SERVO_C_HOLD_MS);
       break;
 
@@ -133,7 +134,7 @@ void updateStack() {
       elevatorWebHoldDown();
       stackState = STACK_STEP_ELEV_DOWN;
       stackStepAt = now;
-      Serial.printf("[STACK] %s 步驟 4/4：電梯下降 %lu ms。\n",
+      Serial.printf("[STACK] %s 步驟 4/5：電梯下降 %lu ms。\n",
                     stackName(), STACK_ELEVATOR_DOWN_MS);
       break;
 
@@ -146,7 +147,21 @@ void updateStack() {
       if ((long)(now - stackStepAt) < (long)STACK_ELEVATOR_DOWN_MS) return;
 
       elevatorStop();
-      Serial.printf("[STACK] %s 完成，電梯已停止。\n", stackName());
+
+      // 步驟 5：伺服馬達 C 左移（僅堆塔；「送上去」已在步驟 2 結束，不會到此）。
+      servoMoveLeft(stackSource);
+      stackState = STACK_STEP_SERVO_C_LEFT;
+      stackStepAt = now;
+      Serial.printf("[STACK] %s 步驟 5/5：伺服 C 左移，停留 %lu ms。\n",
+                    stackName(), STACK_SERVO_C_HOLD_MS);
+      break;
+
+    case STACK_STEP_SERVO_C_LEFT:
+      // 與右移相同：伺服無位置回饋，保留一小段時間讓機構實際移動到位。
+      // 此步驟不驅動電梯，故不需檢查 elevatorTakenOver()。
+      if ((long)(now - stackStepAt) < (long)STACK_SERVO_C_HOLD_MS) return;
+
+      Serial.printf("[STACK] %s 完成，電梯已停止，伺服 C 已左移。\n", stackName());
       finishStack();
       break;
 

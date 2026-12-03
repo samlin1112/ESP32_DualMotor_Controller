@@ -6,6 +6,7 @@
 // 步驟 2：電梯上升一段時間
 // 步驟 3（僅堆塔）：伺服馬達 C 右移
 // 步驟 4（僅堆塔）：電梯下降一段時間 → 停止電梯
+// 步驟 5（僅堆塔）：伺服馬達 C 左移 → 結束
 //
 // 全程非阻塞：HTTP handler 只呼叫 stackStart()，
 // 後續步驟由 updateController() 每圈呼叫 updateStack() 推進，
@@ -14,7 +15,7 @@
 // 注意：時間參數定義在 config.h（STACK_*_MS），皆為待硬體驗證的預設值。
 
 enum StackMode {
-  STACK_MODE_FULL,      // 堆塔：完整四步驟
+  STACK_MODE_FULL,      // 堆塔：完整五步驟
   STACK_MODE_UP_ONLY    // 送上去：只做前兩步驟（伺服 A 旋轉 + 電梯上升）
 };
 

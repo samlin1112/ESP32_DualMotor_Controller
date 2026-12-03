@@ -185,14 +185,14 @@ value="%SPEED%" required>
 <h2>堆塔（自動序列）</h2>
 <p style="font-size:14px;color:#555;">
 依序執行：伺服馬達 A 旋轉一次 → 電梯上升 %STACK_UP_MS% ms → 伺服馬達 C 右移
-（停留 %STACK_C_MS% ms）→ 電梯下降 %STACK_DOWN_MS% ms → 停止電梯。
+（停留 %STACK_C_MS% ms）→ 電梯下降 %STACK_DOWN_MS% ms → 停止電梯 → 伺服馬達 C 左移。
 </p>
 <p><a href="/stack"><button class="stack-btn">堆塔</button></a></p>
 
 <h2>送上去（自動序列）</h2>
 <p style="font-size:14px;color:#555;">
 依序執行：伺服馬達 A 旋轉一次 → 電梯上升 %SENDUP_UP_MS% ms → 停止電梯。
-（不執行伺服 C 右移與電梯下降）
+（不執行伺服 C 右移／左移與電梯下降）
 </p>
 <p><a href="/send-up"><button class="sendup-btn">送上去</button></a></p>
 
@@ -413,7 +413,7 @@ void setupWebServer() {
   });
 
   server.on("/stack", HTTP_GET, []() {
-    stackStart(1); // 1 = Web 來源（完整四步驟，由 updateStack() 逐步推進）
+    stackStart(1); // 1 = Web 來源（完整五步驟，由 updateStack() 逐步推進）
     sendHTML();
   });
 
