@@ -70,3 +70,15 @@ constexpr int SERVO_C_RIGHT_ANGLE = 180;           // 「右」邏輯角度（�
 // 脉寬校准序列：非阻塞，每個脉寬停留 SERVO_C_CAL_STEP_MS，肉眼量出實際行程後回填端點。
 constexpr int SERVO_C_CAL_PULSES_US[] = {600, 900, 1200, 1500, 1800, 2100, 2400};
 constexpr unsigned long SERVO_C_CAL_STEP_MS = 1500;
+
+// ==================== 堆塔序列（Web「堆塔」按鈕） ====================
+// 順序：伺服 A 旋轉一次 → 電梯上升 → 伺服 C 右移 → 電梯下降 → 停止電梯。
+// 系統沒有位置回饋，以下時間皆為待硬體驗證的預設值，請依實機機構調整。
+constexpr unsigned long STACK_ELEVATOR_UP_MS = 1500;    // 電梯上升運轉時間
+constexpr unsigned long STACK_ELEVATOR_DOWN_MS = 1500;  // 電梯下降運轉時間
+constexpr unsigned long STACK_SERVO_C_HOLD_MS = 800;    // 右移後停留，讓伺服轉到位
+
+// 等待伺服 A 旋轉序列完成的安全上限（正常為 2 × SERVO_A_HOLD_TIME_MS）。
+// 序列異常時仍可繼續後續步驟，不會卡死。
+constexpr unsigned long STACK_SERVO_A_TIMEOUT_MS =
+    2UL * SERVO_A_HOLD_TIME_MS + 500;

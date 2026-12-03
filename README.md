@@ -20,6 +20,7 @@
 - 目前 **沒有** 編碼器、PID、RPM 閉迴路速度控制；所謂「定速」為固定 PWM。
 - 伺服馬達 A（掃把）：Web「旋轉 A」執行 0°→130°→0°（每段 500ms，結束停在 0°），Web「強制 90°」移到 90° 後固定；PS4 Cross 鈕觸發同一旋轉序列。兩指令互相中斷。
 - 已新增伺服馬達 C「左右移動」控制（Web 左移/右移按鈕 + PS4 十字鍵 D-pad 左/右），按左移到固定角度、按右移到固定角度，到角後維持。
+- 已新增 Web「堆塔」自動序列（`/stack`，非阻塞）：伺服 A 旋轉一次 → 電梯上升 → 伺服 C 右移 → 電梯下降 → 停止電梯；各段時間在 `config.h` 的 `STACK_*_MS` 調整。
 - 腳位/角度/時間為待硬體驗證的預設值，請依實際接線與 `config.h` 調整。
 
 Git：
@@ -155,6 +156,7 @@ ESP32_DualMotor_Controller/
 | GET | `/servo-c-right` | 伺服馬達 C 移到右側固定角度 |
 | GET | `/servo-c-test` | 伺服馬達 C 自我測試：90° → 左 → 右 → 90°（每步 1.5 秒，非阻塞） |
 | GET | `/servo-c-cal` | 伺服馬達 C 脉寬校准：600/900/1200/1500/1800/2100/2400us 逐段輸出（每步 1.5 秒，非阻塞） |
+| GET | `/stack` | 堆塔序列：伺服 A 旋轉 → 電梯上升 → 伺服 C 右移 → 電梯下降 → 停止（非阻塞，由 `updateStack()` 推進） |
 
 ### 4.4 控制資料流（Web）
 
@@ -345,6 +347,19 @@ right = right * fixedSpeed / maxValue;
 - 來源碼：`servoCSource`（0=NONE, 1=WEB, 2=PS4）；狀態查詢 `getServoCSource()`、`getServoCAngle()`；序列查詢 `isServoCTesting()`、`isServoCCalibrating()`。
 - 與車輪馬達無關：不寫 DC 馬達/elevator 輸出，也不改變控制權仲裁。
 
+### 7.6 堆塔序列（stack）
+
+- 新增 `stack.h` / `stack.cpp`：獨立的非阻塞狀態機，**不**在 HTTP handler 使用 `delay()`，避免阻塞 PS4／Web／Wi-Fi 與其他伺服序列。
+- Web 首頁新增「堆塔」按鈕（橘色，`/stack`）；按下即 `stackStart(1)`，重複按下會停止前一次序列持有的電梯並從頭開始。
+- 順序（每一步完成才進入下一步）：
+  1. `triggerServoA(source)`伺服 A 旋轉一次（0° → 130° → 0°，與既有「旋轉 A」完全相同），以 `isServoABusy()` 等待真正結束，另有 `STACK_SERVO_A_TIMEOUT_MS` 安全上限避免卡死。
+  2. `elevatorWebHoldUp()` 電梯上升 `STACK_ELEVATOR_UP_MS`（預設 1500ms），到時 `elevatorStop()`。
+  3. `servoMoveRight(source)` 伺服 C 右移（與既有「右移」完全相同），停留 `STACK_SERVO_C_HOLD_MS`（預設 800ms）讓機構到位。
+  4. `elevatorWebHoldDown()` 電梯下降 `STACK_ELEVATOR_DOWN_MS`（預設 1500ms），到時 `elevatorStop()` 並回到 IDLE。
+- 電梯使用既有 Web 來源 API（來源碼 1），因此 PS4 右搖桿的接管／死區仲裁語意不變。若序列進行中電梯來源被外部改變（PS4 接管或手動停止），序列會中止且**不再干涉**已經由外部控制的電梯。
+- `updateStack()` 由 `updateController()` 每圈呼叫（放在 `updateServo()` / `updateServoC()` 之後）；計時一律用 `(long)(millis() - at)` 寫法，可跨越 `millis()` 溢位。
+- 不改變車輪、門、伺服 A/C 既有的控制語義；序列只在自己的狀態機內呼叫既有 API。所有時間為**未硬體驗證**的預設值，請依實機調整 `config.h`。
+
 ### 7.3 驅動器注意
 
 - DRV8833 的 VM/VCC/STBY/_CURRENT_LIMIT 與供電接法不由本 README 提供；請依硬體圖與晶片手冊。
@@ -519,6 +534,13 @@ void forceServoA90(int source = 0);   // 強制移到 90° 並固定，直到下
 void updateServo();                   // 由 updateController() 每圈呼叫，推進旋轉序列
 int  getServoSource();                // 0=NONE, 1=WEB, 2=PS4
 bool isServoABusy();                  // 旋轉序列進行中才為 true
+```
+
+### 10.9 stack 模組 API（堆塔序列）
+
+```cpp
+void stackStart(int source = 0);      // 1 = Web；啟動/重新啟動非阻塞序列
+void updateStack();                   // 由 updateController() 每圈呼叫，推進序列
 ```
 
 ---
@@ -1011,6 +1033,33 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
 - 尚未完成的事項：
   - 實機驗證伺服 A 腳位、0°/90°/130° 實際機械角度與 500ms 步距是否足夠轉到位。
   - 若 130° 超出機構行程，調整 `SERVO_A_ROTATE_ANGLE`；若 90° 位置與掃把機構不符，調整 `SERVO_A_FORCE_ANGLE`（皆在 `config.h`）。
+  - 其餘同第 9 節。
+
+---
+
+### 13.17 2026-12-03 — Web 新增「堆塔」自動序列按鈕
+
+- 需求：Web 新增一個「堆塔」按鈕，按下後依序執行：伺服馬達 A 旋轉一次 → 電梯上升一段時間 → 伺服馬達 C 右移 → 電梯下降一段時間。
+- 修改的檔案：`config.h`、`controller.cpp`、`web.cpp`、`stack.h`（新增）、`stack.cpp`（新增）、`README.md`
+- 新增/修改的 GPIO：無（完全沿用既有伺服 A/C 與電梯腳位/角度/脉寬）。
+- 新增控制參數（皆為**未硬體驗證**的預設值）：
+  - `STACK_ELEVATOR_UP_MS = 1500`、`STACK_ELEVATOR_DOWN_MS = 1500`、`STACK_SERVO_C_HOLD_MS = 800`
+  - `STACK_SERVO_A_TIMEOUT_MS = 2 × SERVO_A_HOLD_TIME_MS + 500`（安全上限，避免等待伺服 A 時卡死）
+- 實作方式：
+  - 新增獨立模組 `stack.h` / `stack.cpp`：非阻塞狀態機，`updateStack()` 由 `updateController()` 每圈呼叫；HTTP handler 只呼叫 `stackStart(1)`，**未**使用 `delay()`，故不影響 PS4／Wi-Fi／其他伺服序列的反應速度。
+  - 步驟 1 使用既有 `triggerServoA(source)`，並以 `isServoABusy()` 等待 0° → 130° → 0° 序列真正完成才進入下一步（附超越上限的保護）。
+  - 步驟 2/4 使用既有 `elevatorWebHoldUp()` / `elevatorWebHoldDown()` + `elevatorStop()`；來源仍是 Web(1)，PS4 右搖桿的接管仲裁語意不變。序列中若電梯來源被外部改變（PS4 接管或手動停止），直接中止序列且不再干涉電梯。
+  - 步驟 3 使用既有 `servoMoveRight(source)`，並停留 `STACK_SERVO_C_HOLD_MS` 讓機構實際移動到位（伺服無位置回饋）。
+  - 重複按「堆塔」會先停止前一次序列持有的電梯再重新開始，不會殘留電梯運轉。
+  - Web 新增 `/stack` route 與橘色「堆塔」按鈕；頁面說明直接顯示 `config.h` 的三個時間（由 `getHTML()` 置換，cache key 不變）。
+  - 所有計時使用 `(long)(millis() - at)` 寫法，可正確跨越 `millis()` 溢位。
+- 安全性說明：未變更車輪、門、伺服 A/C、電梯任何既有控制語義或仲裁；新模組只呼叫既有公開 API，不直接寫 PWM 或 Servo。重複按下、PS4 接管、手動停止電梯等情境皆有明確處理。
+- 編譯及測試結果：
+  - `arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 --build-path <獨立暫存路徑>` 成功（EXIT_CODE=0）。
+  - Flash 1,178,909 / 1,310,720 bytes（約 89%）；RAM 106,836 / 327,680 bytes（約 32%）。
+  - 未做實機燒錄與堆塔序列測試。
+- 尚未完成的事項：
+  - 實機驗證電梯上升/下降時間與伺服 C 停留時間是否符合機構；不足時調整 `config.h` 的 `STACK_*_MS`。
   - 其餘同第 9 節。
 
 ---

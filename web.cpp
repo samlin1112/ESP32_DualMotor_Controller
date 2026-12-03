@@ -1,10 +1,12 @@
 #include <Arduino.h>
 #include <WebServer.h>
+#include "config.h"
 #include "controller.h"
 #include "elevator.h"
 #include "servo.h"
 #include "door.h"
 #include "servo_c.h"
+#include "stack.h"
 #include "web.h"
 
 static WebServer server(80);
@@ -87,6 +89,12 @@ button.hold {
   font-size: 17px;
   background: #e53935;
 }
+.stack-btn {
+  width: 145px;
+  height: 55px;
+  font-size: 20px;
+  background: #FF9800;
+}
 </style>
 </head>
 <body>
@@ -163,6 +171,13 @@ value="%SPEED%" required>
 <a href="/servo-c-cal"><button>脉寬校准</button></a>
 </p>
 
+<h2>堆塔（自動序列）</h2>
+<p style="font-size:14px;color:#555;">
+依序執行：伺服馬達 A 旋轉一次 → 電梯上升 %STACK_UP_MS% ms → 伺服馬達 C 右移
+（停留 %STACK_C_MS% ms）→ 電梯下降 %STACK_DOWN_MS% ms → 停止電梯。
+</p>
+<p><a href="/stack"><button class="stack-btn">堆塔</button></a></p>
+
 <script>
 function updateStatus(html) {
   try {
@@ -233,6 +248,9 @@ document.addEventListener('submit', function(e) {
     "%SPEED_STATUS%",
     isFixedSpeedEnabled() ? "啟用中" : "已取消"
   );
+  html.replace("%STACK_UP_MS%", String(STACK_ELEVATOR_UP_MS));
+  html.replace("%STACK_C_MS%", String(STACK_SERVO_C_HOLD_MS));
+  html.replace("%STACK_DOWN_MS%", String(STACK_ELEVATOR_DOWN_MS));
 
   cachedHTML = html;
   cachedMode = mode;
@@ -360,6 +378,11 @@ void setupWebServer() {
 
   server.on("/servo-c-cal", HTTP_GET, []() {
     servoCCalibration(1); // 1 = Web 來源（脉寬校准：600~2400us 逐段輸出）
+    sendHTML();
+  });
+
+  server.on("/stack", HTTP_GET, []() {
+    stackStart(1); // 1 = Web 來源（非阻塞序列，由 updateStack() 逐步推進）
     sendHTML();
   });
 

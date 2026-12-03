@@ -6,6 +6,7 @@
 #include "servo.h"
 #include "door.h"
 #include "servo_c.h"
+#include "stack.h"
 // ==================== PS4 ====================
 
 static ControllerPtr myController = nullptr;
@@ -321,6 +322,7 @@ void updateController() {
   updateElevator();
   updateServo();
   updateServoC();
+  updateStack();   // 堆塔序列：放在伺服 A/C 更新之後，確保等到旋轉完成的下一圈才推進
 }
 
 // ==================== 狀態查詢（供網頁顯示） ====================
