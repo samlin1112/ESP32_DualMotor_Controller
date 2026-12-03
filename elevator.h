@@ -17,7 +17,12 @@ void elevatorSetDown(int speed);
 void elevatorWebHoldUp();
 void elevatorWebHoldDown();
 
-// 強制停止：優先權最高
+// Web「電梯維持」：按一次即以 ELEVATOR_HOLD_SPEED 慢速上升，
+// 放開按鈕仍持續運轉（閂鎖），直到 elevatorWebHoldDown()（地板下降）
+// 或 elevatorStop()（停止）解除。來源仍為 WEB(1)，PS4 接管語意不變。
+void elevatorWebHoldLatch();
+
+// 強制停止：優先權最高（同時解除「電梯維持」閂鎖）
 void elevatorStop();
 
 // 保留 API（目前無需定時任務；由 updateController() 呼叫）

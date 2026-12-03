@@ -33,6 +33,9 @@ constexpr unsigned int MOTOR_PWM_FREQUENCY_HZ = 20000;
 constexpr int ELEVATOR_IN1 = 25;
 constexpr int ELEVATOR_IN2 = 26;
 constexpr int ELEVATOR_SPEED = 255;           // Web 按住升降的 PWM 0~255，待驗證
+// 「電梯維持」按鈕的慢速上升 PWM（按一次即持續上升，放開也維持；
+// 直到按「地板」下降或「停止」才解除）。若實機速度太快，調低此值（0~255）。
+constexpr int ELEVATOR_HOLD_SPEED = 250;      // 電梯維持的慢速上升 PWM 0~255，待驗證
 // 電梯為直接控制：按住即運轉、放開即停，不設虛擬位置或軟限位。
 
 // ==================== 伺服馬達 A(掃把) ====================
@@ -65,7 +68,7 @@ constexpr int SERVO_C_LEFT_PULSE_US = 600;         // 「左」實際脉寬（us
 constexpr int SERVO_C_RIGHT_PULSE_US = 2400;       // 「右」實際脉寬（us），實機校准後調整
 
 constexpr int SERVO_C_LEFT_ANGLE = 0;              // 「左」邏輯角度
-constexpr int SERVO_C_RIGHT_ANGLE = 180;           // 「右」邏輯角度（與左相差 180°）
+constexpr int SERVO_C_RIGHT_ANGLE = 130;           // 「右」邏輯角度（與左相差 180°）
 
 // 脉寬校准序列：非阻塞，每個脉寬停留 SERVO_C_CAL_STEP_MS，肉眼量出實際行程後回填端點。
 constexpr int SERVO_C_CAL_PULSES_US[] = {600, 900, 1200, 1500, 1800, 2100, 2400};

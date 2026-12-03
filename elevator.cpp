@@ -17,6 +17,10 @@ enum ElevatorSource {
 static int elevSpeed = 0;  // 目前 PWM 輸出：-255..255（0 = 停止）
 static ElevatorSource elevSource = ELEV_SOURCE_NONE;
 
+// Web「電梯維持」閂鎖：slow 上升中，放開按鈕也不停止，
+// 直到按下「地板」下降（elevatorWebHoldDown）或任何停止（elevatorStop）解除。
+static bool elevHoldLatch = false;
+
 // ==================== Serial 診斷輸出 ====================
 // 只在「輸出值改變」時列印，避免主迴圈自由運轉時刷屏。
 // 停機（PWM=0）一律立刻記錄；其餘變化最多每 150ms 記錄一次，
@@ -46,6 +50,7 @@ void initElevator() {
 
   elevSpeed = 0;
   elevSource = ELEV_SOURCE_NONE;
+  elevHoldLatch = false;
 
   elevLoggedSpeed = -1000;   // 強制第一筆輸出一定會列印（開機自檢）
   elevLogMs = 0;
@@ -89,13 +94,36 @@ void elevatorWebHoldUp() {
   setElevatorManual(ELEVATOR_SPEED, 1, ELEV_SOURCE_WEB);
 }
 
+// 解除「電梯維持」閂鎖；只有在真的處於閂鎖狀態時才列印，避免一般停止刷屏。
+static void releaseElevHoldLatch(const char* reason) {
+  if (elevHoldLatch) {
+    elevHoldLatch = false;
+    Serial.printf("[ELEV] 電梯維持解除（%s）\n", reason);
+  }
+}
+
 void elevatorWebHoldDown() {
+  releaseElevHoldLatch("地板下降");   // 按下「地板」下降即解除「電梯維持」閂鎖
   setElevatorManual(ELEVATOR_SPEED, -1, ELEV_SOURCE_WEB);
+}
+
+// Web「電梯維持」：閂鎖慢速上升。呼叫一次即持續運轉，放開按鈕也不停，
+// 直到 elevatorWebHoldDown() 或 elevatorStop() 解除閂鎖。
+// 來源仍為 WEB(1)，故已連線且位於死區的 PS4 右搖桿不會誤停，
+// 而 PS4 右搖桿有操作時仍能照既有 arbitration 接管。
+void elevatorWebHoldLatch() {
+  if (!elevHoldLatch) {
+    Serial.println("[ELEV] 電梯維持：閂鎖慢速上升（按地板下降或停止解除）");
+  }
+  elevHoldLatch = true;
+  setElevatorManual(ELEVATOR_HOLD_SPEED, 1, ELEV_SOURCE_WEB);
 }
 
 // ==================== 強制停止 ====================
 
 void elevatorStop() {
+  releaseElevHoldLatch("停止");   // 任何明確停止都解除「電梯維持」閂鎖
+
   if (elevSpeed != 0) {
     Serial.printf("[ELEV] 停止（原輸出=%d，來源=%d）\n",
                   elevSpeed, (int)elevSource);

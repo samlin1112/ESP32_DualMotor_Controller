@@ -89,13 +89,14 @@ button.hold {
   font-size: 17px;
   background: #e53935;
 }
-.stack-btn, .sendup-btn {
+.stack-btn, .sendup-btn, .hold-elev-btn {
   width: 145px;
   height: 55px;
   font-size: 20px;
 }
 .stack-btn { background: #FF9800; }
 .sendup-btn { background: #009688; }
+.hold-elev-btn { background: #3F51B5; }
 </style>
 </head>
 <body>
@@ -144,6 +145,11 @@ value="%SPEED%" required>
 <button class="hold" data-cmd="/elev-floor-hold" data-release="/elev-stop">地板</button>
 <a href="/elev-stop"><button class="stop">停止</button></a>
 </p>
+
+<p style="font-size:14px;color:#555;">
+「電梯維持」：按一次即持續慢速上升，放開按鈕也維持；直到按下「地板」下降或「停止」才解除。
+</p>
+<p><a href="/elev-hold"><button class="hold-elev-btn">電梯維持</button></a></p>
 
 <h2>伺服馬達 A（掃把）</h2>
 
@@ -347,6 +353,13 @@ void setupWebServer() {
 
   server.on("/elev-stop", HTTP_GET, []() {
     elevatorStop();
+    sendHTML();
+  });
+
+  // 「電梯維持」：按一次即閂鎖慢速上升，放開按鈕也不停；
+  // 直到按「地板」下降（elevatorWebHoldDown）或「停止」（elevatorStop）才解除。
+  server.on("/elev-hold", HTTP_GET, []() {
+    elevatorWebHoldLatch();
     sendHTML();
   });
 

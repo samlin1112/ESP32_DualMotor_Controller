@@ -148,7 +148,8 @@ ESP32_DualMotor_Controller/
 | GET | `/stop` | `webCommand(0, 0)` + `elevatorStop()`（放開按住按鈕時由前端送出） |
 | GET | `/elev-top-hold` | 電梯按住上升（`elevatorWebHoldUp()`，持續運轉至放開或 `/stop`） |
 | GET | `/elev-floor-hold` | 電梯按住下降（`elevatorWebHoldDown()`，持續運轉至放開或 `/stop`） |
-| GET | `/elev-stop` | 電梯立即停止（優先權最高） |
+| GET | `/elev-stop` | 電梯立即停止（優先權最高，同時解除「電梯維持」） |
+| GET | `/elev-hold` | 「電梯維持」：閂鎖慢速上升（放開按鈕仍維持；按「地板」下降或「停止」才解除） |
 | GET | `/servo-a` | 伺服馬達 A 旋轉序列 0° → 130° → 0°（每段 500ms，結束停在 0°） |
 | GET | `/servo-a-90` | 伺服馬達 A 強制移到 90° 並固定，直到下一次指令 |
 | GET | `/door-open` | 開門（servo B → `SERVO_B_OPEN_ANGLE`） |
@@ -325,7 +326,8 @@ right = right * fixedSpeed / maxValue;
   - 已**完全移除虛擬位置**（`ELEVATOR_RUN_TIME_MS`、`elevPosMs`、殘差累積）、軟限位與自動定位停車；馬達只依目前按下的方向輸出 PWM，沒有「到位」或「自動停車」概念。
   - PS4 右搖桿：上推上升、下推下降，速度依搖桿幅度；回死區即停止（無軟限位）。
   - Web：頁面「塔頂」「地板」改為與車輪相同的 `hold` 按住按鈕，按住送一次 `/elev-top-hold` 或 `/elev-floor-hold` 持續運轉，放開時前端送 `/elev-stop`（只停電梯，不影響車輪）；另保留「停止」按鈕 `/elev-stop`。
-  - `ELEVATOR_SPEED = 255`（PWM）為 Web 按住升降的固定輸出；無編碼器/PID。
+  - `ELEVATOR_SPEED = 255`（PWM）為 Web 按住升降的固定輸出；「電梯維持」使用獨立且較慢的 `ELEVATOR_HOLD_SPEED = 100`；無編碼器/PID。
+  - Web「電梯維持」（`/elev-hold`）：一般點擊按鈕（非 `hold`），按一次呼叫 `elevatorWebHoldLatch()` 即閂鎖慢速上升；放開按鈕**不會**送停止指令，PWM 輸出持續存在，直到按下「地板」下降（`elevatorWebHoldDown()`）或任何停止（`elevatorStop()`）才解除。來源仍為 WEB(1)，不改變 PS4 仲裁。
 - 舊路由 `/elev-top`、`/elev-floor`、`/elev-ladder`、`/elev-up`、`/elev-down` 及所屬自動定位 API **已移除**（不再有虛擬位置可供定位）。
 - PS4 與 Web 透過 `elevatorSource`（0=NONE, 1=WEB, 2=PS4）仲裁：Web 來源不會被已連線且位於死區的 PS4 右搖桿誤停；PS4 右搖桿可接管 Web 按住中的電梯。
 - `updateElevator()` 保留為空函式供 `updateController()` 既有呼叫（直接控制模式下無需定時任務）。
@@ -438,6 +440,11 @@ constexpr int TAKEOVER_THRESHOLD = 45;
 constexpr int MOTOR_PWM_MAX = 255;
 constexpr unsigned int MOTOR_PWM_FREQUENCY_HZ = 20000;
 
+constexpr int ELEVATOR_IN1 = 25;
+constexpr int ELEVATOR_IN2 = 26;
+constexpr int ELEVATOR_SPEED = 255;
+constexpr int ELEVATOR_HOLD_SPEED = 100;   // 「電梯維持」慢速上升 PWM（未驗證）
+
 constexpr int SERVO_A_PIN = 32;
 constexpr int SERVO_A_HOME_ANGLE = 0;
 constexpr int SERVO_A_ROTATE_ANGLE = 130;
@@ -524,8 +531,9 @@ void initElevator();
 void elevatorSetUp(int speed);        // PS4 右搖桿上升（PWM = speed）
 void elevatorSetDown(int speed);      // PS4 右搖桿下降
 void elevatorWebHoldUp();             // Web 按住上升（PWM = ELEVATOR_SPEED）
-void elevatorWebHoldDown();           // Web 按住下降
-void elevatorStop();                  // 立即停止（優先權最高）
+void elevatorWebHoldDown();           // Web 按住下降（同時解除「電梯維持」）
+void elevatorWebHoldLatch();          // Web「電梯維持」：慢速上升閂鎖（ELEVATOR_HOLD_SPEED）
+void elevatorStop();                  // 立即停止（優先權最高，同時解除「電梯維持」）
 void updateElevator();                // 空函式，保留供既有呼叫
 int  getElevatorSource();             // 0=NONE, 1=WEB, 2=PS4
 ```
@@ -1088,6 +1096,26 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
   - 未做實機燒錄與「送上去」序列測試。
 - 尚未完成的事項：
   - 實機驗證「送上去」的上升時間是否足夠；不足時調整 `STACK_ELEVATOR_UP_MS`。
+  - 其餘同第 9 節。
+
+### 13.19 2026-12-03 — Web 新增「電梯維持」按鈕（慢速上升閂鎖）
+
+- 需求：新增 Web「電梯維持」按鍵；按下後電梯持續慢速往上，放開按鈕也維持，直到使用者按下「電梯下降」（頁面「地板」）才解除。
+- 修改的檔案：`config.h`、`elevator.h`、`elevator.cpp`、`web.cpp`、`README.md`
+- 新增/修改的 GPIO：無（`ELEVATOR_IN1=25`、`ELEVATOR_IN2=26` 不變）。
+- 新增的控制參數：`ELEVATOR_HOLD_SPEED = 100`（「電梯維持」慢速上升 PWM，0~255 可調，**未硬體驗證**）。
+- 實作方式：
+  - `elevator.cpp` 新增 `elevHoldLatch` 狀態與 `elevatorWebHoldLatch()`：呼叫一次即以 `ELEVATOR_HOLD_SPEED` 輸出上升並標記來源 WEB(1)；既有 `setMotor()` 輸出快取讓 PWM 持續維持，不需定時重送。
+  - `elevatorWebHoldDown()`（「地板」按鈕）與 `elevatorStop()`（「停止」／放開按住按鈕／PS4 接管／序列結束）皆會解除閂鎖；解除時印 `[ELEV] 電梯維持解除（原因）`，一般停止不列印，避免刷屏。
+  - `web.cpp` 新增藍色「電梯維持」按鈕（`/elev-hold`）與說明文字。使用一般 `<a href>` 點擊，**不是** `class="hold"`，故不觸發 `pointerup → /elev-stop`，放開按鈕不會停止電梯。`getHTML()` 未新增動態 token，cache key 不變。
+- 安全性說明：未變更車輪、門、伺服 A/C、堆塔／送上去序列的任何控制語義；既有來源仲裁（WEB=1 / PS4=2）、PS4 右搖桿接管、死區不誤停機制全部維持。閂鎖只是「不主動送停止」的狀態標記，不覆寫其他 WEB 指令。
+- 編譯及測試結果：
+  - `arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32` 成功（`EXIT_CODE=0`）。
+  - Flash 1,180,409 / 1,310,720 bytes（約 90%）；RAM 106,836 / 327,680 bytes（約 32%）。
+  - 未做實機燒錄與「電梯維持」測試。
+- 尚未完成的事項：
+  - 實機驗證閂鎖上升速度是否合適；不足時調整 `ELEVATOR_HOLD_SPEED`。
+  - 未做實機燒錄與電梯測試。
   - 其餘同第 9 節。
 
 ---
