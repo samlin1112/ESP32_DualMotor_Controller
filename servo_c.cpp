@@ -148,6 +148,19 @@ void servoMoveRight(int source) {
                 source, servoCAngle, servoCLastPulseUs);
 }
 
+// ==================== 強制固定在 90° ====================
+
+void forceServoC90(int source) {
+  if (!servoCAttached) return;
+
+  servoCWrite(SERVO_C_FORCE_ANGLE, source);
+  servoCTestRunning = false;   // 手動指令優先，取消進行中的序列
+  servoCCalRunning = false;
+
+  Serial.printf("Servo C forced to %d° (source=%d), angle=%d, pulse=%dus, holding.\n",
+                SERVO_C_FORCE_ANGLE, source, servoCAngle, servoCLastPulseUs);
+}
+
 // ==================== 自我測試（非阻塞） ====================
 
 void servoCTest(int source) {

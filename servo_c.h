@@ -13,6 +13,11 @@ void servoMoveLeft(int source = 0);
 // 移動到右側固定角度（SERVO_C_RIGHT_ANGLE → SERVO_C_RIGHT_PULSE_US），到角後維持不動，直到下一次指令。
 void servoMoveRight(int source = 0);
 
+// 強制移動到 SERVO_C_FORCE_ANGLE(90°) 並固定在該角度，不自動復原。
+// 與左移/右移相同：會中斷正在進行的自我測試／脉寬校准序列。
+// source: 0 = 未指定, 1 = Web, 2 = PS4
+void forceServoC90(int source = 0);
+
 // 自我測試：依序 90° → 左 → 右 → 90°，每步停留 1.5 秒後自動結束（非阻塞）。
 // 用途：區分「角度超出機構行程」與「訊號/供電異常」兩類故障。
 void servoCTest(int source = 0);

@@ -174,8 +174,12 @@ value="%SPEED%" required>
 <p>
 <a href="/servo-c-left"><button class="turn">左移</button></a>
 <a href="/servo-c-right"><button class="turn">右移</button></a>
+<a href="/servo-c-90"><button class="turn">強制 90°</button></a>
 <a href="/servo-c-test"><button>左右測試</button></a>
 <a href="/servo-c-cal"><button>脉寬校准</button></a>
+</p>
+<p style="font-size:14px;color:#555;">
+左移／右移：移到左右端點角度後固定；強制 90°：移到 90° 後固定，直到下一次指令。
 </p>
 
 <h2>堆塔（自動序列）</h2>
@@ -390,6 +394,11 @@ void setupWebServer() {
 
   server.on("/servo-c-right", HTTP_GET, []() {
     servoMoveRight(1); // 1 = Web 來源
+    sendHTML();
+  });
+
+  server.on("/servo-c-90", HTTP_GET, []() {
+    forceServoC90(1); // 1 = Web 來源（移到 90° 並固定）
     sendHTML();
   });
 

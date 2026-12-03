@@ -19,7 +19,7 @@
   - 網頁控制與 PS4 控制權仲裁，避免 PS4 小幅抖動覆蓋網頁指令。
 - 目前 **沒有** 編碼器、PID、RPM 閉迴路速度控制；所謂「定速」為固定 PWM。
 - 伺服馬達 A（掃把）：Web「旋轉 A」執行 0°→130°→0°（每段 500ms，結束停在 0°），Web「強制 90°」移到 90° 後固定；PS4 Cross 鈕觸發同一旋轉序列。兩指令互相中斷。
-- 已新增伺服馬達 C「左右移動」控制（Web 左移/右移按鈕 + PS4 十字鍵 D-pad 左/右），按左移到固定角度、按右移到固定角度，到角後維持。
+- 已新增伺服馬達 C「左右移動」控制（Web 左移/右移按鈕 + PS4 十字鍵 D-pad 左/右），按左移到固定角度、按右移到固定角度，到角後維持；Web 另有「強制 90°」按鈕，移到 90° 後固定，直到下一次指令。
 - 已新增 Web「堆塔」自動序列（`/stack`，非阻塞）：伺服 A 旋轉一次 → 電梯上升 → 伺服 C 右移 → 電梯下降 → 停止電梯；各段時間在 `config.h` 的 `STACK_*_MS` 調整。
 - 已新增 Web「送上去」自動序列（`/send-up`，非阻塞）：伺服 A 旋轉一次 → 電梯上升 → 停止電梯；與「堆塔」共用同一狀態機，不執行右移與下降。
 - 腳位/角度/時間為待硬體驗證的預設值，請依實際接線與 `config.h` 調整。
@@ -156,6 +156,7 @@ ESP32_DualMotor_Controller/
 | GET | `/door-close` | 關門（servo B → `SERVO_B_HOME_ANGLE`） |
 | GET | `/servo-c-left` | 伺服馬達 C 移到左側固定角度 |
 | GET | `/servo-c-right` | 伺服馬達 C 移到右側固定角度 |
+| GET | `/servo-c-90` | 伺服馬達 C 強制移到 90° 並固定，直到下一次指令 |
 | GET | `/servo-c-test` | 伺服馬達 C 自我測試：90° → 左 → 右 → 90°（每步 1.5 秒，非阻塞） |
 | GET | `/servo-c-cal` | 伺服馬達 C 脉寬校准：600/900/1200/1500/1800/2100/2400us 逐段輸出（每步 1.5 秒，非阻塞） |
 | GET | `/stack` | 堆塔序列：伺服 A 旋轉 → 電梯上升 → 伺服 C 右移 → 電梯下降 → 停止（非阻塞，由 `updateStack()` 推進） |
@@ -340,8 +341,9 @@ right = right * fixedSpeed / maxValue;
   - 原因：實測 1000~2000us 時 Serial 正確印出 angle=0/180，但伺服只走 90°；代表這顆一般 180° 伺服的完整行程需要更寬的脉寬跨度。故 attach 範圍放寬到 `SERVO_C_ATTACH_MIN_PULSE_US=500` / `MAX=2500`（ESP32Servo 硬極限），再從 600/2400us（約 162°）安全起點校準，避免直接推到 500/2500us 機械終點堵轉。
   - `servoCWrite()` 改用 `writeMicroseconds()` 直接輸出換算後的脉寬，不再用 `write(angle)` 的內建 0~180→min/max 映射。
 - 行為：**位置式**（非定時恢復）。按「左」移到左端點脉寬、按「右」移到右端點脉寬，到角後維持不動，直到下一次指令；開機初始化停在左端點。
+- 「強制 90°」（`forceServoC90()`）：移到 `SERVO_C_FORCE_ANGLE=90`（與自我測試的 90° 同一脉寬換算），固定在該角度不自動復原；與左移/右移相同，會中斷進行中的自我測試／脉寬校准序列。
 - 角度與脉寬一律 `constrain` 到設定範圍（角度 0~180，脉寬 500~2500us）。
-- Web 路由：`/servo-c-left`、`/servo-c-right`、`/servo-c-test`、`/servo-c-cal`，頁面新增「左移」「右移」「左右測試」「脉寬校准」按鈕。
+- Web 路由：`/servo-c-left`、`/servo-c-right`、`/servo-c-90`、`/servo-c-test`、`/servo-c-cal`，頁面新增「左移」「右移」「強制 90°」「左右測試」「脉寬校准」按鈕。
 - 自我測試（`servoCTest()` / `updateServoC()`）：依序 90° → 左 → 右 → 90°，每步停留 1500 ms 後自動結束；90° 自動落在兩端點脉寬中點（目前 1500us）。由 `updateController()` 每圈呼叫 `updateServoC()` 推進（非阻塞）。手動「左/右」或校准指令會取消進行中的序列。
   - 判讀方式：中位 90° 會動但左右不動 → 端點脉寬超出機構行程，需調整 `SERVO_C_LEFT_PULSE_US`/`SERVO_C_RIGHT_PULSE_US`；完全不動 → 訊號（GPIO13）或供電問題。
 - 脉寬校准（`servoCCalibration()` / `updateServoC()`）：依序輸出 `SERVO_C_CAL_PULSES_US`（600/900/1200/1500/1800/2100/2400us），每步停留 1500 ms 後自動結束；用肉眼量出實際行程後回填 `SERVO_C_LEFT_PULSE_US` / `SERVO_C_RIGHT_PULSE_US`。
@@ -400,6 +402,7 @@ right = right * fixedSpeed / maxValue;
 - [x] 伺服馬達 A 強制 90°（Web `/servo-a-90`）：移到 90° 後固定，與旋轉序列互相中斷。
 - [x] 電梯直接控制：Web「塔頂／地板」按住持續升降、放開即停；PS4 右搖桿手動升降、回死區停；無虛擬位置／軟限位（未硬體驗證）。
 - [x] 伺服馬達 C 左右移動：Web `/servo-c-left` `/servo-c-right` 與頁面「左移/右移」按鈕；PS4 D-pad 左/右邊緣觸發；移到固定角度後維持（未硬體驗證）。
+- [x] 伺服馬達 C 強制 90°（Web `/servo-c-90`）：移到 90° 後固定，中斷進行中的自我測試／校准序列（未硬體驗證）。
 - [x] 伺服馬達 C 自我測試：Web `/servo-c-test` 與頁面「左右測試」按鈕，序列埠逐步印出角度與脉寬（µs），用於區分角度/訊號/供電故障。
 - [x] 伺服馬達 C 脉寬校准：Web `/servo-c-cal` 與頁面「脉寬校准」按鈕，逐段輸出 600~2400us，用於找出實際端點。
 ---
@@ -462,6 +465,7 @@ constexpr int SERVO_C_LEFT_PULSE_US = 600;
 constexpr int SERVO_C_RIGHT_PULSE_US = 2400;
 constexpr int SERVO_C_LEFT_ANGLE = 0;
 constexpr int SERVO_C_RIGHT_ANGLE = 180;
+constexpr int SERVO_C_FORCE_ANGLE = 90;
 constexpr int SERVO_C_CAL_PULSES_US[] = {600, 900, 1200, 1500, 1800, 2100, 2400};
 constexpr unsigned long SERVO_C_CAL_STEP_MS = 1500;
 
@@ -1116,6 +1120,28 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
 - 尚未完成的事項：
   - 實機驗證閂鎖上升速度是否合適；不足時調整 `ELEVATOR_HOLD_SPEED`。
   - 未做實機燒錄與電梯測試。
+  - 其餘同第 9 節。
+
+---
+
+### 13.20 2026-12-03 — Web 新增伺服馬達 C「強制 90°」按鈕
+
+- 需求：比照伺服 A 的「強制 90°」，伺服 C 也要能從 Web 移到 90° 後固定在該角度；左右移動功能維持原樣。
+- 修改的檔案：`config.h`、`servo_c.h`、`servo_c.cpp`、`web.cpp`、`README.md`
+- 新增/修改的 GPIO：無（`SERVO_C_PIN=13` 不變）。
+- 新增的控制參數：`SERVO_C_FORCE_ANGLE = 90`（強制固定角度，**未硬體驗證**）。
+- 實作方式：
+  - `servo_c.cpp` 新增 `forceServoC90(source)`：呼叫既有 `servoCWrite(SERVO_C_FORCE_ANGLE, source)`，與左移/右移一樣中斷進行中的自我測試／脉寬校准序列，並在序列埠印出角度與實際脉寬。
+  - 90° 沿用自我測試的同一套角度→脉寬換算（`servoCAngleToPulse()`），因此與既有 90° 定義一致。
+  - `web.cpp` 新增 `/servo-c-90` 路由與「強制 90°」按鈕（靜態內容，`getHTML()` cache key 不變）。
+  - 未新增 PS4 按鍵（比照伺服 A 的 90° 功能，僅 Web）。
+- 安全性說明：未變更車輪、電梯、門、伺服 A、伺服 C 左右移動／測試／校准的任何既有控制語義或仲裁；`forceServoC90()` 只寫入伺服 C 自己的 `Servo` 物件。角度仍 `constrain` 到設定範圍，脉寬仍 `constrain` 到 500~2500us。
+- 編譯及測試結果：
+  - `arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 --build-path <獨立暫存路徑>` 成功（`EXIT_CODE=0`）。
+  - Flash 1,180,933 / 1,310,720 bytes（約 90%）；RAM 106,836 / 327,680 bytes（約 32%）。
+  - 未做實機燒錄與伺服 C「強制 90°」測試。
+- 尚未完成的事項：
+  - 實機驗證 90° 對應的實際脉寬與機構位置；若位置不符，調整 `config.h` 的 `SERVO_C_FORCE_ANGLE`。
   - 其餘同第 9 節。
 
 ---
