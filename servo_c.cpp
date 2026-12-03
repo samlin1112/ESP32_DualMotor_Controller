@@ -13,6 +13,13 @@ static int servoCSource = 0;                            // 0=NONE, 1=WEB, 2=PS4
 static int servoCAngle = SERVO_C_LEFT_ANGLE;            // 目前角度（開機為左側角度）
 static int servoCLastPulseUs = SERVO_C_LEFT_PULSE_US;   // 最後一次實際輸出的脉寬（診斷用）
 
+// 左移／右移後的自動回中（回到 SERVO_C_FORCE_ANGLE）：
+// servoMoveLeft/Right 寫入端點後 arm，由 updateServoC() 非阻塞地在
+// SERVO_C_RETURN_HOLD_MS 後寫回中位。forceServoC90／自我測試／脉寬校准會取消，
+// 故診斷序列不會被回中動作插入干擾。
+static bool servoCReturnPending = false;
+static unsigned long servoCReturnAt = 0;
+
 // ==================== 角度 ↔ 脉寬轉換 ====================
 // 角度是邏輯值；實際脉寬由 config.h 的 LEFT/RIGHT_PULSE_US 決定。
 // 實測 1000~2000us 只走 90°，代表這顆伺服的完整行程需要更寬的脉寬跨度。
@@ -62,14 +69,26 @@ static void servoCWrite(int angle, int source) {
   servoCSource = source;
 }
 
+// ==================== 內部：左右移動後的自動回中 ====================
+
+static inline void servoCArmReturn() {
+  servoCReturnPending = true;
+  servoCReturnAt = millis() + SERVO_C_RETURN_HOLD_MS;
+}
+
+static inline void servoCCancelReturn() {
+  servoCReturnPending = false;
+}
+
 // ==================== 自我測試序列 ====================
-// 順序：中位 90° → 左 → 右 → 中位 90°，每步停留 1500 ms 後自動結束。
-// 90° 會自動映射到兩個脉寬端點的中點（目前為 1500us）。
+// 順序：診斷中位 90° → 左 → 右 → SERVO_C_FORCE_ANGLE，每步停留 1500 ms 後自動結束。
+// 首步 90° 保留為既有診斷探測點；末步改用 SERVO_C_FORCE_ANGLE，
+// 使這項含左右移動的序列結束時同樣停在 SERVO_C_FORCE_ANGLE。
 static const int SERVO_C_TEST_STEPS[] = {
   90,
   SERVO_C_LEFT_ANGLE,
   SERVO_C_RIGHT_ANGLE,
-  90
+  SERVO_C_FORCE_ANGLE
 };
 static const int SERVO_C_TEST_STEP_COUNT =
     sizeof(SERVO_C_TEST_STEPS) / sizeof(SERVO_C_TEST_STEPS[0]);
@@ -105,6 +124,8 @@ void initServoC() {
   }
 
   servoCSource = 0;
+  servoCCancelReturn();
+  servoCReturnAt = 0;
   servoCTestRunning = false;
   servoCTestIndex = -1;
   servoCTestNextAt = 0;
@@ -132,9 +153,10 @@ void servoMoveLeft(int source) {
   servoCWrite(SERVO_C_LEFT_ANGLE, source);
   servoCTestRunning = false;   // 手動指令優先，取消進行中的序列
   servoCCalRunning = false;
+  servoCArmReturn();           // 端點停留後自動回到 SERVO_C_FORCE_ANGLE
 
-  Serial.printf("Servo C moved LEFT (source=%d), angle=%d, pulse=%dus\n",
-                source, servoCAngle, servoCLastPulseUs);
+  Serial.printf("Servo C moved LEFT (source=%d), angle=%d, pulse=%dus, auto-return in %lu ms\n",
+                source, servoCAngle, servoCLastPulseUs, SERVO_C_RETURN_HOLD_MS);
 }
 
 void servoMoveRight(int source) {
@@ -143,12 +165,13 @@ void servoMoveRight(int source) {
   servoCWrite(SERVO_C_RIGHT_ANGLE, source);
   servoCTestRunning = false;   // 手動指令優先，取消進行中的序列
   servoCCalRunning = false;
+  servoCArmReturn();           // 端點停留後自動回到 SERVO_C_FORCE_ANGLE
 
-  Serial.printf("Servo C moved RIGHT (source=%d), angle=%d, pulse=%dus\n",
-                source, servoCAngle, servoCLastPulseUs);
+  Serial.printf("Servo C moved RIGHT (source=%d), angle=%d, pulse=%dus, auto-return in %lu ms\n",
+                source, servoCAngle, servoCLastPulseUs, SERVO_C_RETURN_HOLD_MS);
 }
 
-// ==================== 強制固定在 90° ====================
+// ==================== 強制固定在 SERVO_C_FORCE_ANGLE ====================
 
 void forceServoC90(int source) {
   if (!servoCAttached) return;
@@ -156,6 +179,7 @@ void forceServoC90(int source) {
   servoCWrite(SERVO_C_FORCE_ANGLE, source);
   servoCTestRunning = false;   // 手動指令優先，取消進行中的序列
   servoCCalRunning = false;
+  servoCCancelReturn();        // 強制固定優先，取消尚待執行的自動回中
 
   Serial.printf("Servo C forced to %d° (source=%d), angle=%d, pulse=%dus, holding.\n",
                 SERVO_C_FORCE_ANGLE, source, servoCAngle, servoCLastPulseUs);
@@ -170,6 +194,7 @@ void servoCTest(int source) {
   }
 
   servoCCalRunning = false;
+  servoCCancelReturn();        // 診斷序列優先，不讓自動回中插入
   servoCTestRunning = true;
   servoCTestIndex = 0;
 
@@ -193,6 +218,7 @@ void servoCCalibration(int source) {
   }
 
   servoCTestRunning = false;
+  servoCCancelReturn();        // 診斷序列優先，不讓自動回中插入
   servoCCalRunning = true;
   servoCCalIndex = 0;
 
@@ -215,6 +241,18 @@ bool isServoCCalibrating() {
 void updateServoC() {
   if (!servoCAttached) return;
 
+  // 左移／右移後的自動回中：與診斷序列互斥（序列啟動時已取消），
+  // 使用 (long)(millis() - at) 判斷，可正確跨越 millis() 溢位。
+  if (servoCReturnPending) {
+    if ((long)(millis() - servoCReturnAt) < 0) return;
+
+    servoCReturnPending = false;
+    servoCWrite(SERVO_C_FORCE_ANGLE, servoCSource);   // 沿用原觸發來源
+    Serial.printf("Servo C auto-returned to %d° (source=%d), angle=%d, pulse=%dus\n",
+                  SERVO_C_FORCE_ANGLE, servoCSource, servoCAngle, servoCLastPulseUs);
+    return;
+  }
+
   // 脉寬校准序列
   if (servoCCalRunning) {
     if ((long)(millis() - servoCCalNextAt) < 0) return;
@@ -223,7 +261,10 @@ void updateServoC() {
     if (servoCCalIndex >= SERVO_C_CAL_STEP_COUNT) {
       servoCCalRunning = false;
       servoCCalIndex = -1;
-      Serial.println("Servo C pulse calibration finished.");
+      // 校准末段停在右端脉寬，同樣自動回到 SERVO_C_FORCE_ANGLE，
+      // 讓伺服 C 的每一種操作結束時都回到中位。
+      servoCArmReturn();
+      Serial.println("Servo C pulse calibration finished, auto-return armed.");
       return;
     }
 

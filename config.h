@@ -54,7 +54,8 @@ constexpr int SERVO_B_HOME_ANGLE = 0;             // 關門（原位）
 constexpr int SERVO_B_OPEN_ANGLE = 120;           // 開門旋轉角度
 
 // ==================== 伺服馬達 C（左右移動，待硬體驗證） ====================
-// 按「左」移到 SERVO_C_LEFT_ANGLE、按「右」移到 SERVO_C_RIGHT_ANGLE，到角後維持不動。
+// 按「左」移到 SERVO_C_LEFT_ANGLE、按「右」移到 SERVO_C_RIGHT_ANGLE，
+// 端點停留 SERVO_C_RETURN_HOLD_MS 後自動回到 SERVO_C_FORCE_ANGLE（任何來源皆適用）。
 // 注意：以下 GPIO 與角度皆為預設值，尚未硬體驗證，請依實際接線修改
 constexpr int SERVO_C_PIN = 13;                    // ESP32Servo PWM 腳位（未與既有腳位衝突的預設值）
 
@@ -69,7 +70,13 @@ constexpr int SERVO_C_RIGHT_PULSE_US = 2400;       // 「右」實際脉寬（us
 
 constexpr int SERVO_C_LEFT_ANGLE = 0;              // 「左」邏輯角度
 constexpr int SERVO_C_RIGHT_ANGLE = 110;           // 「右」邏輯角度（與左相差 110°）
-constexpr int SERVO_C_FORCE_ANGLE = 60;            // 「強制 90°」按鈕的固定角度（按到為止不自動復原）
+constexpr int SERVO_C_FORCE_ANGLE = 60;            // 「強制 中間」按鈕的固定角度（按到為止不自動復原）
+
+// 左移／右移後的自動回中：先停在端點 SERVO_C_RETURN_HOLD_MS，讓伺服實際轉到位，
+// 再自動回到 SERVO_C_FORCE_ANGLE（任何觸發來源皆適用：Web／PS4／堆塔序列）。
+// 伺服無位置回饋，時間為待硬體驗證的預設值：太短會還沒到端點就回中，太長會拖慢下一次操作。
+// 注意：堆塔序列本身另有 STACK_SERVO_C_HOLD_MS（同樣 800ms）做步驟等待，兩者語意不同但預設值一致。
+constexpr unsigned long SERVO_C_RETURN_HOLD_MS = 800;
 
 // 脉寬校准序列：非阻塞，每個脉寬停留 SERVO_C_CAL_STEP_MS，肉眼量出實際行程後回填端點。
 constexpr int SERVO_C_CAL_PULSES_US[] = {600, 900, 1200, 1500, 1800, 2100, 2400};

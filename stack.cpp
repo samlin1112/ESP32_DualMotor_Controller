@@ -119,6 +119,7 @@ void updateStack() {
       }
 
       // 步驟 3：伺服馬達 C 右移。
+      // servoMoveRight() 內部會在 SERVO_C_RETURN_HOLD_MS 後自動回到 SERVO_C_FORCE_ANGLE。
       servoMoveRight(stackSource);
       stackState = STACK_STEP_SERVO_C;
       stackStepAt = now;
@@ -149,6 +150,7 @@ void updateStack() {
       elevatorStop();
 
       // 步驟 5：伺服馬達 C 左移（僅堆塔；「送上去」已在步驟 2 結束，不會到此）。
+      // 與右移相同，servoMoveLeft() 會在停留後自動回到 SERVO_C_FORCE_ANGLE。
       servoMoveLeft(stackSource);
       stackState = STACK_STEP_SERVO_C_LEFT;
       stackStepAt = now;
@@ -161,7 +163,8 @@ void updateStack() {
       // 此步驟不驅動電梯，故不需檢查 elevatorTakenOver()。
       if ((long)(now - stackStepAt) < (long)STACK_SERVO_C_HOLD_MS) return;
 
-      Serial.printf("[STACK] %s 完成，電梯已停止，伺服 C 已左移。\n", stackName());
+      Serial.printf("[STACK] %s 完成，電梯已停止，伺服 C 左移（端點停留後自動回中）。\n",
+                    stackName());
       finishStack();
       break;
 

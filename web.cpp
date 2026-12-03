@@ -174,12 +174,14 @@ value="%SPEED%" required>
 <p>
 <a href="/servo-c-left"><button class="turn">左移</button></a>
 <a href="/servo-c-right"><button class="turn">右移</button></a>
-<a href="/servo-c-90"><button class="turn">強制 90°</button></a>
+<a href="/servo-c-90"><button class="turn">強制中間</button></a>
 <a href="/servo-c-test"><button>左右測試</button></a>
 <a href="/servo-c-cal"><button>脉寬校准</button></a>
 </p>
 <p style="font-size:14px;color:#555;">
-左移／右移：移到左右端點角度後固定；強制 90°：移到 90° 後固定，直到下一次指令。
+左移／右移：移到左右端點角度後，停留 %C_RETURN_MS% ms 自動回到中間角度（%C_FORCE_ANGLE%°）；
+強制按鈕：固定在中間角度（%C_FORCE_ANGLE%°），直到下一次指令。
+自我測試／脉寬校准為診斷用途，序列結束後亦會自動回中。
 </p>
 
 <h2>堆塔（自動序列）</h2>
@@ -266,6 +268,9 @@ document.addEventListener('submit', function(e) {
     "%SPEED_STATUS%",
     isFixedSpeedEnabled() ? "啟用中" : "已取消"
   );
+  // 以下皆為 config.h 的編譯期常數，非動態狀態，不影響既有 cache key。
+  html.replace("%C_RETURN_MS%", String(SERVO_C_RETURN_HOLD_MS));
+  html.replace("%C_FORCE_ANGLE%", String(SERVO_C_FORCE_ANGLE));
   html.replace("%STACK_UP_MS%", String(STACK_ELEVATOR_UP_MS));
   html.replace("%STACK_C_MS%", String(STACK_SERVO_C_HOLD_MS));
   html.replace("%STACK_DOWN_MS%", String(STACK_ELEVATOR_DOWN_MS));
@@ -398,12 +403,12 @@ void setupWebServer() {
   });
 
   server.on("/servo-c-90", HTTP_GET, []() {
-    forceServoC90(1); // 1 = Web 來源（移到 90° 並固定）
+    forceServoC90(1); // 1 = Web 來源（移到 SERVO_C_FORCE_ANGLE 並固定）
     sendHTML();
   });
 
   server.on("/servo-c-test", HTTP_GET, []() {
-    servoCTest(1); // 1 = Web 來源（自我測試：90° → 左 → 右 → 90°）
+    servoCTest(1); // 1 = Web 來源（自我測試：90° → 左 → 右 → SERVO_C_FORCE_ANGLE）
     sendHTML();
   });
 

@@ -19,7 +19,7 @@
   - 網頁控制與 PS4 控制權仲裁，避免 PS4 小幅抖動覆蓋網頁指令。
 - 目前 **沒有** 編碼器、PID、RPM 閉迴路速度控制；所謂「定速」為固定 PWM。
 - 伺服馬達 A（掃把）：Web「旋轉 A」執行 0°→130°→0°（每段 500ms，結束停在 0°），Web「強制 90°」移到 90° 後固定；PS4 Cross 鈕觸發同一旋轉序列。兩指令互相中斷。
-- 已新增伺服馬達 C「左右移動」控制（Web 左移/右移按鈕 + PS4 十字鍵 D-pad 左/右），按左移到固定角度、按右移到固定角度，到角後維持；Web 另有「強制 90°」按鈕，移到 90° 後固定，直到下一次指令。
+- 已新增伺服馬達 C「左右移動」控制（Web 左移/右移按鈕 + PS4 十字鍵 D-pad 左/右），按左／右移到端點後停留 `SERVO_C_RETURN_HOLD_MS` 再自動回到 `SERVO_C_FORCE_ANGLE`；Web 另有「強制 90°」按鈕，移到該角度後固定，直到下一次指令。
 - 已新增 Web「堆塔」自動序列（`/stack`，非阻塞）：伺服 A 旋轉一次 → 電梯上升 → 伺服 C 右移 → 電梯下降 → 停止電梯 → 伺服 C 左移；各段時間在 `config.h` 的 `STACK_*_MS` 調整。
 - 已新增 Web「送上去」自動序列（`/send-up`，非阻塞）：伺服 A 旋轉一次 → 電梯上升 → 停止電梯；與「堆塔」共用同一狀態機，不執行伺服 C 右移／左移與電梯下降。
 - 腳位/角度/時間為待硬體驗證的預設值，請依實際接線與 `config.h` 調整。
@@ -156,8 +156,8 @@ ESP32_DualMotor_Controller/
 | GET | `/door-close` | 關門（servo B → `SERVO_B_HOME_ANGLE`） |
 | GET | `/servo-c-left` | 伺服馬達 C 移到左側固定角度 |
 | GET | `/servo-c-right` | 伺服馬達 C 移到右側固定角度 |
-| GET | `/servo-c-90` | 伺服馬達 C 強制移到 90° 並固定，直到下一次指令 |
-| GET | `/servo-c-test` | 伺服馬達 C 自我測試：90° → 左 → 右 → 90°（每步 1.5 秒，非阻塞） |
+| GET | `/servo-c-90` | 伺服馬達 C 強制移到 `SERVO_C_FORCE_ANGLE`（目前 60°）並固定，直到下一次指令 |
+| GET | `/servo-c-test` | 伺服馬達 C 自我測試：90° → 左 → 右 → `SERVO_C_FORCE_ANGLE`（每步 1.5 秒，非阻塞） |
 | GET | `/servo-c-cal` | 伺服馬達 C 脉寬校准：600/900/1200/1500/1800/2100/2400us 逐段輸出（每步 1.5 秒，非阻塞） |
 | GET | `/stack` | 堆塔序列：伺服 A 旋轉 → 電梯上升 → 伺服 C 右移 → 電梯下降 → 停止 → 伺服 C 左移（非阻塞，由 `updateStack()` 推進） |
 | GET | `/send-up` | 送上去序列：伺服 A 旋轉 → 電梯上升 → 停止（只做前兩步驟，共用 `updateStack()`） |
@@ -337,16 +337,18 @@ right = right * fixedSpeed / maxValue;
 ### 7.5 伺服馬達 C（左右移動）
 
 - 已新增伺服馬達 C「左右移動」控制（`servo_c.h` / `servo_c.cpp`），使用 `ESP32Servo`。
-- 預設腳位 `SERVO_C_PIN=13`（**未驗證**）。角度與脉寬已解耦：邏輯角度 `SERVO_C_LEFT_ANGLE=0` / `SERVO_C_RIGHT_ANGLE=180`，實際脉寬由 `SERVO_C_LEFT_PULSE_US=600` / `SERVO_C_RIGHT_PULSE_US=2400` 決定（**均未驗證**）。
+- 預設腳位 `SERVO_C_PIN=13`（**未驗證**）。角度與脉寬已解耦：邏輯角度 `SERVO_C_LEFT_ANGLE=0` / `SERVO_C_RIGHT_ANGLE=110`（目前值），實際脉寬由 `SERVO_C_LEFT_PULSE_US=600` / `SERVO_C_RIGHT_PULSE_US=2400` 決定（**均未驗證**）。
   - 原因：實測 1000~2000us 時 Serial 正確印出 angle=0/180，但伺服只走 90°；代表這顆一般 180° 伺服的完整行程需要更寬的脉寬跨度。故 attach 範圍放寬到 `SERVO_C_ATTACH_MIN_PULSE_US=500` / `MAX=2500`（ESP32Servo 硬極限），再從 600/2400us（約 162°）安全起點校準，避免直接推到 500/2500us 機械終點堵轉。
   - `servoCWrite()` 改用 `writeMicroseconds()` 直接輸出換算後的脉寬，不再用 `write(angle)` 的內建 0~180→min/max 映射。
-- 行為：**位置式**（非定時恢復）。按「左」移到左端點脉寬、按「右」移到右端點脉寬，到角後維持不動，直到下一次指令；開機初始化停在左端點。
-- 「強制 90°」（`forceServoC90()`）：移到 `SERVO_C_FORCE_ANGLE=90`（與自我測試的 90° 同一脉寬換算），固定在該角度不自動復原；與左移/右移相同，會中斷進行中的自我測試／脉寬校准序列。
-- 角度與脉寬一律 `constrain` 到設定範圍（角度 0~180，脉寬 500~2500us）。
+- 行為：**左右移動後自動回中**。按「左」移到左端點脉寬、按「右」移到右端點脉寬，停留 `SERVO_C_RETURN_HOLD_MS=800` ms 讓伺服實際轉到位後，**自動回到 `SERVO_C_FORCE_ANGLE`（目前 60°）**；開機初始化仍停在左端點。任何觸發來源（Web 按鈕／PS4 D-pad／堆塔序列）皆適用，重複按同一或不同方向會以最後一次為準重新計時。
+  - 實作於 `servo_c.cpp` 單一入口（`servoMoveLeft()` / `servoMoveRight()` 觸發、`updateServoC()` 非阻塞推進），故 Web、PS4、堆塔序列全部涵蓋，不需逐處改呼叫端。計時用 `(long)(millis() - at) < 0` 寫法，可跨越 `millis()` 溢位；回中時沿用原觸發來源碼。
+  - 自我測試／脉寬校准（`servoCTest()` / `servoCCalibration()`）與「強制中間」啟動時會取消尚待執行的回中，避免診斷序列被插入干擾；此兩項診斷工具本身的脉寬序列維持原樣，且序列結束後皆會自動回中（校准最後一個脉寬仍完整停留 1.5 秒供量測）。
+- 「強制 90°」按鈕（`forceServoC90()`，函式名為歷史名稱）：移到 `SERVO_C_FORCE_ANGLE`（目前 60°，沿用同一套角度→脉寬換算）後固定在該角度，不自動復原；會取消尚待執行的自動回中，並中斷進行中的自我測試／脉寬校准序列。
+- 角度與脉寬一律 `constrain` 到設定範圍（角度 0~`SERVO_C_RIGHT_ANGLE`，目前 0~110；脉寬 500~2500us）。
 - Web 路由：`/servo-c-left`、`/servo-c-right`、`/servo-c-90`、`/servo-c-test`、`/servo-c-cal`，頁面新增「左移」「右移」「強制 90°」「左右測試」「脉寬校准」按鈕。
-- 自我測試（`servoCTest()` / `updateServoC()`）：依序 90° → 左 → 右 → 90°，每步停留 1500 ms 後自動結束；90° 自動落在兩端點脉寬中點（目前 1500us）。由 `updateController()` 每圈呼叫 `updateServoC()` 推進（非阻塞）。手動「左/右」或校准指令會取消進行中的序列。
+- 自我測試（`servoCTest()` / `updateServoC()`）：依序 90° → 左 → 右 → `SERVO_C_FORCE_ANGLE`，每步停留 1500 ms 後自動結束。首步 90° 保留為既有診斷探測點；末步改為回中角度，使這項含左右移動的序列結束時同樣停在 `SERVO_C_FORCE_ANGLE`。由 `updateController()` 每圈呼叫 `updateServoC()` 推進（非阻塞）。手動「左/右」或校准指令會取消進行中的序列。
   - 判讀方式：中位 90° 會動但左右不動 → 端點脉寬超出機構行程，需調整 `SERVO_C_LEFT_PULSE_US`/`SERVO_C_RIGHT_PULSE_US`；完全不動 → 訊號（GPIO13）或供電問題。
-- 脉寬校准（`servoCCalibration()` / `updateServoC()`）：依序輸出 `SERVO_C_CAL_PULSES_US`（600/900/1200/1500/1800/2100/2400us），每步停留 1500 ms 後自動結束；用肉眼量出實際行程後回填 `SERVO_C_LEFT_PULSE_US` / `SERVO_C_RIGHT_PULSE_US`。
+- 脉寬校准（`servoCCalibration()` / `updateServoC()`）：依序輸出 `SERVO_C_CAL_PULSES_US`（600/900/1200/1500/1800/2100/2400us），每步停留 1500 ms，最後一段完整停留後自動結束並回到 `SERVO_C_FORCE_ANGLE`；用肉眼量出實際行程後回填 `SERVO_C_LEFT_PULSE_US` / `SERVO_C_RIGHT_PULSE_US`。
 - 所有伺服 C 的 Serial 訊息現在都同時印出角度與實際脉寬（µs），可直接判讀韌體輸出。
 - `initServoC()` 成功時印 `Servo C initialized (pin=13, attach=500..2500us, left=600us, right=2400us, start angle=0, pulse=600us)`；attach 失敗時印 `[Servo C] attach FAILED (pin=13)`，之後所有寫入都不會輸出 PWM。
 - PS4 使用十字鍵 D-pad 左/右（`myController->dpad() & DPAD_LEFT` / `DPAD_RIGHT`，邊緣觸發），呼叫 `servoMoveLeft(2)` / `servoMoveRight(2)`。
@@ -402,8 +404,8 @@ right = right * fixedSpeed / maxValue;
 - [x] 伺服馬達 A 旋轉序列（Web `/servo-a` + PS4 Cross）：0° → 130° → 0°，每段 500ms，結束停在 0°。
 - [x] 伺服馬達 A 強制 90°（Web `/servo-a-90`）：移到 90° 後固定，與旋轉序列互相中斷。
 - [x] 電梯直接控制：Web「塔頂／地板」按住持續升降、放開即停；PS4 右搖桿手動升降、回死區停；無虛擬位置／軟限位（未硬體驗證）。
-- [x] 伺服馬達 C 左右移動：Web `/servo-c-left` `/servo-c-right` 與頁面「左移/右移」按鈕；PS4 D-pad 左/右邊緣觸發；移到固定角度後維持（未硬體驗證）。
-- [x] 伺服馬達 C 強制 90°（Web `/servo-c-90`）：移到 90° 後固定，中斷進行中的自我測試／校准序列（未硬體驗證）。
+- [x] 伺服馬達 C 左右移動：Web `/servo-c-left` `/servo-c-right` 與頁面「左移/右移」按鈕；PS4 D-pad 左/右邊緣觸發；移到端點後自動回到 `SERVO_C_FORCE_ANGLE`（未硬體驗證）。
+- [x] 伺服馬達 C 強制中間（Web `/servo-c-90`）：移到 `SERVO_C_FORCE_ANGLE` 後固定，中斷進行中的自我測試／校准序列並取消待執行的自動回中（未硬體驗證）。
 - [x] 伺服馬達 C 自我測試：Web `/servo-c-test` 與頁面「左右測試」按鈕，序列埠逐步印出角度與脉寬（µs），用於區分角度/訊號/供電故障。
 - [x] 伺服馬達 C 脉寬校准：Web `/servo-c-cal` 與頁面「脉寬校准」按鈕，逐段輸出 600~2400us，用於找出實際端點。
 ---
@@ -465,8 +467,9 @@ constexpr int SERVO_C_ATTACH_MAX_PULSE_US = 2500;
 constexpr int SERVO_C_LEFT_PULSE_US = 600;
 constexpr int SERVO_C_RIGHT_PULSE_US = 2400;
 constexpr int SERVO_C_LEFT_ANGLE = 0;
-constexpr int SERVO_C_RIGHT_ANGLE = 180;
-constexpr int SERVO_C_FORCE_ANGLE = 90;
+constexpr int SERVO_C_RIGHT_ANGLE = 110;
+constexpr int SERVO_C_FORCE_ANGLE = 60;
+constexpr unsigned long SERVO_C_RETURN_HOLD_MS = 800;   // 左右移動後自動回中的端點停留時間
 constexpr int SERVO_C_CAL_PULSES_US[] = {600, 900, 1200, 1500, 1800, 2100, 2400};
 constexpr unsigned long SERVO_C_CAL_STEP_MS = 1500;
 
@@ -518,16 +521,19 @@ const char* getControlModeName();
 
 ```cpp
 void initServoC();
-void servoMoveLeft(int source = 0);   // 1 = Web, 2 = PS4
-void servoMoveRight(int source = 0);
-void servoCTest(int source = 0);      // 自我測試：90 → 左 → 右 → 90，每步 1500ms
-void servoCCalibration(int source = 0); // 脉寬校准：600~2400us 逐段輸出，每步 1500ms
+void servoMoveLeft(int source = 0);   // 1 = Web, 2 = PS4；端點停留後自動回中
+void servoMoveRight(int source = 0);  // 同上
+void forceServoC90(int source = 0);   // 固定在 SERVO_C_FORCE_ANGLE；取消待執行的回中
+void servoCTest(int source = 0);      // 自我測試：90 → 左 → 右 → FORCE_ANGLE，每步 1500ms
+void servoCCalibration(int source = 0); // 脉寬校准：600~2400us 逐段輸出，每步 1500ms，結束後自動回中
 bool isServoCTesting();               // 自我測試是否執行中
 bool isServoCCalibrating();           // 脉寬校准是否執行中
-void updateServoC();                  // 由 updateController() 每圈呼叫，推進序列
+void updateServoC();                  // 由 updateController() 每圈呼叫，推進序列與自動回中
 int getServoCSource();                // 0=NONE, 1=WEB, 2=PS4
-int getServoCAngle();                 // 0~180，開機預設為左側角度
+int getServoCAngle();                 // 目前角度，開機預設為左側角度
 ```
+
+`servoMoveLeft/Right()` 只「武裝」回中計時，實際回到 `SERVO_C_FORCE_ANGLE` 由 `updateServoC()` 在 `SERVO_C_RETURN_HOLD_MS` 後執行（非阻塞）。若期間呼叫 `forceServoC90()`／`servoCTest()`／`servoCCalibration()`，回中即被取消。
 
 ### 10.7 elevator 模組 API（直接控制）
 
@@ -1164,6 +1170,23 @@ $cli = "C:/Users/DEMO_223828/AppData/Local/Programs/Arduino IDE/resources/app/li
 - 尚未完成的事項：
   - 實機驗證新增的左移停留時間是否足夠；不足時調整 `config.h` 的 `STACK_SERVO_C_HOLD_MS`（同時影響右移停留）。
   - 其餘同第 9 節。
+
+---
+
+### 13.22 2026-12-04 — 伺服馬達 C 左右移動後自動回到 SERVO_C_FORCE_ANGLE
+
+- 需求：伺服馬達 C 的左右移動在**任何操作**（Web 按鈕／PS4 D-pad／堆塔序列）完成後，都要回到 `SERVO_C_FORCE_ANGLE`，不再停在端點。
+- 修改的檔案：`config.h`、`servo_c.h`、`servo_c.cpp`、`web.cpp`、`stack.h`、`stack.cpp`、`README.md`
+- 新增或修改的 GPIO：無（`SERVO_C_PIN=13` 不變）。
+- 新增的控制參數：`SERVO_C_RETURN_HOLD_MS = 800`（端點停留後自動回中的等待時間，待硬體驗證）。
+- 實作方式：
+  - 在 `servo_c.cpp` 集中實作：`servoMoveLeft()/servoMoveRight()` 寫入端點後武裝回中計時，`updateServoC()` 以 `(long)(millis() - at) < 0` 非阻塞地在 800ms 後呼叫 `servoCWrite(SERVO_C_FORCE_ANGLE, servoCSource)`，並印出 `Servo C auto-returned to ...`。
+  - 因為統一在入口實作，Web（`/servo-c-left`、`/servo-c-right`）、PS4（D-pad 邊緣觸發）與堆塔序列（步驟 3 右移、步驟 5 左移）全部自動涵蓋；呼叫端不需要修改。堆塔原先的 `STACK_SERVO_C_HOLD_MS=800` 仍做步驟等待，語意不同但預設值一致。
+  - `forceServoC90()`／`servoCTest()`／`servoCCalibration()` 啟動時會取消尚待執行的回中，診斷序列不被插入干擾。自我測試末步由硬編碼 90° 改為 `SERVO_C_FORCE_ANGLE`；脉寬校准在最後一段脉寬完整停留 1.5 秒後也武裝回中。首步 90° 診斷探測點與校准脉寬序列本身維持原樣。
+  - Web 頁面說明改用 `%C_RETURN_MS%`／`%C_FORCE_ANGLE%` 兩個 token 顯示實際設定值；兩者皆為編譯期常數，`getHTML()` cache key 不需變動。
+- 安全性說明：未變更車輪、電梯、門、伺服 A 的任何控制語義或仲裁；伺服 C 只寫入自己的 `Servo` 物件，角度仍 `constrain` 到設定範圍、脉寬仍 `constrain` 到 500~2500us。未 attach 成功時不武裝回中。
+- 編譯及測試結果：`arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 --build-path <獨立暫存路徑>` 成功（`EXIT_CODE=0`，無錯誤輸出）。Flash 1,181,801 / 1,310,720 bytes（約 90%）；RAM 106,844 / 327,680 bytes（約 32%）。另以 `--warnings default` 獨立複驗亦通過（`EXIT_CODE=0`，無警告／錯誤）。未做實機燒錄與伺服 C 測試。
+- 尚未完成的事項：實機驗證 800ms 是否足夠讓伺服走到端點再回中；不足時調整 `SERVO_C_RETURN_HOLD_MS`（若堆塔機構也需同步，一併評估 `STACK_SERVO_C_HOLD_MS`）。其餘同第 9 節。
 
 ---
 
