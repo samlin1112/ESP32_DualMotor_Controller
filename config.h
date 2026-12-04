@@ -32,7 +32,7 @@ constexpr unsigned int MOTOR_PWM_FREQUENCY_HZ = 20000;
 // 以下 GPIO 為預設值，請依實際接線修改
 constexpr int ELEVATOR_IN1 = 25;
 constexpr int ELEVATOR_IN2 = 26;
-constexpr int ELEVATOR_SPEED = 220;           // Web 按住升降的 PWM 0~255，待驗證
+constexpr int ELEVATOR_SPEED = 245;           // Web 按住升降的 PWM 0~255，待驗證
 // 「電梯維持」按鈕的慢速上升 PWM（按一次即持續上升，放開也維持；
 // 直到按「下降」或「停止」才解除）。若實機速度太快，調低此值（0~255）。
 constexpr int ELEVATOR_HOLD_SPEED = 250;      // 電梯維持的慢速上升 PWM 0~255，待驗證
