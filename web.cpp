@@ -85,7 +85,7 @@ h1 { margin: 0; font-size: clamp(15px, 2.6vh, 22px); color: #263238; }
   grid-template-rows: repeat(3, minmax(0, 1fr));
 }
 .elev {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-rows: repeat(2, minmax(0, 1fr));
 }
 a { display: block; height: 100%; min-width: 0; min-height: 0; text-decoration: none; }
@@ -138,13 +138,11 @@ button.hold { touch-action: none; -webkit-user-select: none; user-select: none; 
 </section>
 
 <section class="card elev-card">
-  <h2>電梯 <span class="hint">升降按住・塔頂/地板單鍵定位</span></h2>
+  <h2>電梯 <span class="hint">升降按住・放開即停</span></h2>
   <div class="grid elev">
     <button class="hold" data-cmd="/elev-top-hold" data-release="/elev-stop">▲ 上升</button>
     <button class="hold" data-cmd="/elev-floor-hold" data-release="/elev-stop">▼ 下降</button>
     <a href="/elev-stop"><button class="stop">■ 停止</button></a>
-    <a href="/elev-top"><button class="goto">塔頂</button></a>
-    <a href="/elev-floor"><button class="goto">地板</button></a>
     <a href="/elev-hold"><button class="latch">維持上升</button></a>
   </div>
 </section>
@@ -152,12 +150,12 @@ button.hold { touch-action: none; -webkit-user-select: none; user-select: none; 
 <section class="card mech-card">
   <h2>機構與自動序列 <span class="hint">左：伺服 A／堆塔　中：門／送上去　右：伺服 C</span></h2>
   <div class="grid mech">
-    <a href="/servo-a"><button class="sec">旋轉 A</button></a>
+    <a href="/servo-a"><button class="sec">掃把</button></a>
     <a href="/door-open"><button class="sec">開門</button></a>
-    <a href="/servo-c-left"><button class="turn">◀ 左移</button></a>
+    <a href="/servo-c-left"><button class="turn">◀ 樓梯</button></a>
     <a href="/servo-a-90"><button class="sec">強制 90°</button></a>
     <a href="/door-close"><button class="sec">關門</button></a>
-    <a href="/servo-c-right"><button class="turn">右移 ▶</button></a>
+    <a href="/servo-c-right"><button class="turn">堆塔 ▶</button></a>
     <a href="/stack"><button class="sec">堆塔</button></a>
     <a href="/send-up"><button class="goto">送上去</button></a>
     <a href="/servo-c-90"><button class="turn">強制中間</button></a>
